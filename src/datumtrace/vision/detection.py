@@ -3,18 +3,35 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib.metadata import version
 from typing import Literal
 
+import cv2
 import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import label  # type: ignore[import-untyped]
 from skimage.measure import find_contours  # type: ignore[import-untyped]
 
 from datumtrace.capture.model import Frame
-from datumtrace.diagnostics import ContractError, diagnostic
+from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
 from datumtrace.geometry.homography import Points
 from datumtrace.geometry.model import WorkArea
-from datumtrace.project.wire import Digest
+from datumtrace.geometry.rings import MetricRing, canonical_metric_rings
+from datumtrace.project.evidence import (
+    CaptureRecord,
+    Verification,
+    calibration_digest,
+    check_capture_setup,
+)
+from datumtrace.project.semantics import validate_relationships
+from datumtrace.project.wire import (
+    Digest,
+    JsonObject,
+    Slot,
+    WireDocument,
+    canonical_digest,
+    encode_document,
+)
 from datumtrace.vision.pixels import Mask, masked_gaussian, otsu_level, undistort
 from datumtrace.vision.roi import (
     WorkAreaRaster,
@@ -37,6 +54,133 @@ class PixelAnalysis:
     foreground: Mask
     components: NDArray[np.int32]
     contours_xy: tuple[Points, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DetectionSettings:
+    threshold: int | Literal["auto"]
+    polarity: Literal["dark_on_light", "light_on_dark"]
+    flatten: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class FlatField:
+    frame: Frame
+    imaging_signature: Digest
+    pose_id: str
+    session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class Provenance:
+    kind: Literal["verified_capture", "unverified", "synthetic"]
+    image_sha256: Digest | None
+    calibration_sha256: Digest | None
+    capture: CaptureRecord | None
+    verification: Verification | None
+    work_area: WorkArea | None
+    work_area_sha256: Digest | None
+    flat_field_sha256: Digest | None
+    algorithm_id: str
+    settings: DetectionSettings
+    threshold_level: float | None
+    diagnostics: tuple[Diagnostic, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Rings:
+    inputs: Provenance
+    rings: tuple[MetricRing, ...]
+
+    def to_document(self) -> WireDocument:
+        inputs = self.inputs
+        capture = None
+        if inputs.capture is not None:
+            record = inputs.capture
+            capture = {
+                "schema": 1,
+                "source_kind": record.source_kind,
+                "confirmation": record.confirmation,
+                "source_id": record.source_id,
+                "image_sha256": record.image_sha256,
+                "image_size": list(record.image_size),
+                "session_id": record.session_id,
+                "pose_id": record.pose_id,
+                "captured_at": record.captured_at.isoformat().replace("+00:00", "Z"),
+                "imaging_signature": record.imaging_signature,
+                "calibration_sha256": record.calibration_sha256,
+                "verification_sha256": record.verification_sha256,
+            }
+        verification = None
+        if inputs.verification is not None:
+            verification_record = inputs.verification
+            verification = {
+                "session_id": verification_record.session_id,
+                "pose_id": verification_record.pose_id,
+                "calibration_sha256": verification_record.calibration_sha256,
+                "reference_sha256": verification_record.reference_sha256,
+                "reference_image_sha256": verification_record.reference_image_sha256,
+                "reference_id": verification_record.reference_id,
+                "feature_id": verification_record.feature_id,
+                "reference_mm": verification_record.reference_mm,
+                "measured_mm": verification_record.measured_mm,
+                "verified_at": verification_record.verified_at.isoformat().replace(
+                    "+00:00", "Z"
+                ),
+                "status": verification_record.status,
+            }
+        work_area = None if inputs.work_area is None else inputs.work_area.as_dict()
+        values: JsonObject = {
+            "schema": 1,
+            "frame": "plane_mm",
+            "inputs": {
+                "kind": inputs.kind,
+                "image_sha256": inputs.image_sha256,
+                "calibration_sha256": inputs.calibration_sha256,
+                "capture": capture,
+                "verification": verification,
+                "work_area": work_area,
+                "work_area_sha256": inputs.work_area_sha256,
+                "flat_field_sha256": inputs.flat_field_sha256,
+                "algorithm_id": inputs.algorithm_id,
+                "settings": {
+                    "threshold": inputs.settings.threshold,
+                    "polarity": inputs.settings.polarity,
+                    "flatten": inputs.settings.flatten,
+                },
+                "threshold_level": inputs.threshold_level,
+                "diagnostics": [],
+            },
+            "rings": [
+                {
+                    "id": ring.id,
+                    "role": ring.role,
+                    "parent": ring.parent,
+                    "closed": True,
+                    "points_mm": [list(point) for point in ring.points_mm],
+                }
+                for ring in self.rings
+            ],
+        }
+        document = encode_document(Slot.RINGS, values)
+        validate_relationships(document)
+        return document
+
+
+@dataclass(frozen=True, slots=True)
+class DetectionStats:
+    valid_pixel_count: int
+    bbox_px: tuple[int, int, int, int]
+    selected_fraction: float
+
+
+@dataclass(frozen=True, slots=True)
+class DetectionResult:
+    status: Literal["success", "failed"]
+    rings: Rings | None
+    overlay_png: bytes | None
+    stats: DetectionStats | None
+    diagnostics: tuple[Diagnostic, ...]
 
 
 def analyze_frame(
@@ -174,3 +318,142 @@ def analyze_frame(
         components,
         tuple(contours),
     )
+
+
+def detect_frame(
+    frame: Frame,
+    profile: WireDocument,
+    settings: DetectionSettings,
+    *,
+    capture: CaptureRecord,
+    work_area: WorkArea | None = None,
+    flat_field: FlatField | None = None,
+) -> DetectionResult:
+    """Run verified Stage 2 detection and assemble canonical rings evidence."""
+    try:
+        if profile.slot is not Slot.CALIBRATION:
+            raise ContractError(
+                diagnostic(
+                    "INVALID_SCHEMA", "project", "Expected a calibration profile."
+                )
+            )
+        if (
+            capture.image_sha256 != frame.image_sha256
+            or capture.image_size != frame.image_size
+        ):
+            raise ContractError(
+                diagnostic(
+                    "ARTIFACT_MISMATCH",
+                    "project",
+                    "Capture record does not identify this source frame.",
+                )
+            )
+        if capture.source_id != frame.source_id:
+            raise ContractError(
+                diagnostic(
+                    "ARTIFACT_MISMATCH",
+                    "project",
+                    "Capture source does not match the frame.",
+                )
+            )
+        check_capture_setup(
+            capture,
+            profile,
+            session_id=capture.session_id,
+            operation_time=capture.captured_at,
+        )
+        values = profile.as_dict()
+        intrinsics = values["intrinsics"]
+        plane = values["plane"]
+        if (
+            intrinsics is None
+            or plane is None
+            or plane["H"] is None
+            or plane["hull_mm"] is None
+        ):
+            raise ContractError(diagnostic("STALE_CALIBRATION", "calibration"))
+        if settings.flatten != (flat_field is not None):
+            raise ContractError(
+                diagnostic(
+                    "INVALID_FLAT_FIELD",
+                    "vision",
+                    "Flat-field settings and record must be enabled together.",
+                )
+            )
+        if flat_field is not None and (
+            flat_field.imaging_signature != capture.imaging_signature
+            or flat_field.pose_id != capture.pose_id
+            or flat_field.session_id != capture.session_id
+        ):
+            raise ContractError(diagnostic("STALE_FLAT_FIELD", "vision"))
+        area = work_area or WorkArea.full_frame(
+            capture.image_size,
+            imaging_signature=capture.imaging_signature,
+            pose_id=capture.pose_id,
+        )
+        analysis = analyze_frame(
+            frame,
+            np.asarray(intrinsics["K"], dtype=np.float64),
+            np.asarray(intrinsics["dist"], dtype=np.float64),
+            area,
+            imaging_signature=capture.imaging_signature,
+            pose_id=capture.pose_id,
+            threshold=settings.threshold,
+            polarity=settings.polarity,
+            flat_field=None if flat_field is None else flat_field.frame,
+        )
+        metric_rings = canonical_metric_rings(
+            analysis.contours_xy,
+            np.asarray(plane["H"], dtype=np.float64),
+            np.asarray(plane["hull_mm"], dtype=np.float64),
+        )
+        verification_values = values["verification"]
+        if verification_values is None:
+            raise ContractError(diagnostic("STALE_CALIBRATION", "calibration"))
+        provenance = Provenance(
+            kind="verified_capture",
+            image_sha256=capture.image_sha256,
+            calibration_sha256=calibration_digest(profile),
+            capture=capture,
+            verification=Verification._from_values(verification_values),
+            work_area=area,
+            work_area_sha256=canonical_digest(area.as_dict()),
+            flat_field_sha256=None
+            if flat_field is None
+            else flat_field.frame.image_sha256,
+            algorithm_id=(
+                f"datumtrace-vision-v1-cv{cv2.__version__}-np{np.__version__}"
+                f"-scipy{version('scipy')}-skimage{version('scikit-image')}"
+            ),
+            settings=settings,
+            threshold_level=analysis.threshold_level,
+            diagnostics=(),
+        )
+        rings = Rings(provenance, metric_rings)
+        rings.to_document()  # Validate the exact normative schema and relationships.
+        overlay = cv2.cvtColor(analysis.undistorted, cv2.COLOR_GRAY2BGR)
+        for contour in analysis.contours_xy:
+            cv2.polylines(
+                overlay,
+                [np.rint(contour).astype(np.int32).reshape((-1, 1, 2))],
+                isClosed=True,
+                color=(0, 255, 0),
+                thickness=1,
+                lineType=cv2.LINE_AA,
+            )
+        encoded, buffer = cv2.imencode(".png", overlay)
+        bbox = analysis.raster.bbox_px
+        stats = DetectionStats(
+            int(
+                np.count_nonzero(
+                    analysis.raster.selected_mask & analysis.raster.valid_mask
+                )
+            ),
+            bbox,
+            analysis.raster.selected_fraction,
+        )
+        return DetectionResult(
+            "success", rings, bytes(buffer) if encoded else None, stats, ()
+        )
+    except ContractError as error:
+        return DetectionResult("failed", None, None, None, (error.detail,))

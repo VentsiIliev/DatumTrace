@@ -142,3 +142,23 @@ projects those original full-frame samples through the calibrated homography,
 checks the validated hull and strict containment, and returns one canonical
 outer with every direct hole. It removes only adjacent exact duplicates and
 the explicit closing point; it never simplifies or drops a measured vertex.
+
+## Verified file detection
+
+`datumtrace detect IMAGE --profile PROFILE` requires an explicit file-capture
+session, UTC capture time and `--confirm-setup` attestation. It accepts a saved
+`--work-area`, shorthand `--roi X Y W H`, or explicit `--full-frame`, plus
+threshold, polarity and optional flat-field record. On success it writes a
+canonical `rings.json`; optional `--overlay` and `--report` outputs use new
+paths and do not load Qt. A failed operation emits structured diagnostics and
+never publishes rings. `--settings` accepts a versioned partial settings file;
+explicit detection flags override it, and settings file paths resolve relative
+to that file. The implementation and tests use synthetic files and
+do not establish physical validation.
+
+```bash
+datumtrace detect part.png --profile calibration.json \
+  --capture-session fixed-setup-01 --captured-at 2026-12-06T09:30:00Z \
+  --confirm-setup --work-area work_area.json -o rings.json \
+  --overlay overlay.png --report report.json
+```

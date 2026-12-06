@@ -11,6 +11,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, TextIO
 
+from datumtrace.project.wire import parse_timestamp
+
 if TYPE_CHECKING:
     from datumtrace.app import CameraDiagnostics, CameraFactory, Diagnostic
 
@@ -50,6 +52,35 @@ def _positive_int(value: str) -> int:
     if count <= 0:
         raise ArgumentTypeError("expected a positive integer")
     return count
+
+
+def _nonnegative_int(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError as error:
+        raise ArgumentTypeError("expected a nonnegative integer") from error
+    if count < 0:
+        raise ArgumentTypeError("expected a nonnegative integer")
+    return count
+
+
+def _threshold(value: str) -> int | str:
+    if value == "auto":
+        return value
+    try:
+        level = int(value)
+    except ValueError as error:
+        raise ArgumentTypeError("expected auto or an integer from 0 to 255") from error
+    if not 0 <= level <= 255:
+        raise ArgumentTypeError("expected auto or an integer from 0 to 255")
+    return level
+
+
+def _utc_datetime(value: str) -> datetime:
+    try:
+        return parse_timestamp(value)
+    except ValueError as error:
+        raise ArgumentTypeError("expected a UTC RFC 3339 timestamp") from error
 
 
 def _camera_report(
@@ -253,7 +284,72 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
     verification.add_argument(
         "--session-id", required=True, help="identity of the current capture session"
     )
+    detect = commands.add_parser(
+        "detect", help="measure one calibrated image and write canonical metric rings"
+    )
+    detect.add_argument("image", type=Path, help="original source image")
+    detect.add_argument(
+        "--profile", required=True, type=Path, help="calibration profile"
+    )
+    detect.add_argument(
+        "-o", "--out", required=True, type=Path, help="new rings.json output"
+    )
+    detect.add_argument(
+        "--capture-session", required=True, help="verified capture session ID"
+    )
+    detect.add_argument(
+        "--captured-at", required=True, type=_utc_datetime, help="capture time in UTC"
+    )
+    detect.add_argument(
+        "--confirm-setup",
+        action="store_true",
+        help="attest the file belongs to this verified setup",
+    )
+    selection = detect.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--work-area", type=Path, help="bound canonical Work Area JSON"
+    )
+    selection.add_argument(
+        "--roi",
+        nargs=4,
+        type=int,
+        metavar=("X", "Y", "W", "H"),
+        help="explicit undistorted pixel rectangle",
+    )
+    selection.add_argument(
+        "--full-frame", action="store_true", help="explicitly use the full image"
+    )
+    detect.add_argument(
+        "--roi-margin",
+        type=_nonnegative_int,
+        help="override the Work Area boundary margin",
+    )
+    detect.add_argument(
+        "--settings", type=Path, help="versioned partial detection settings JSON"
+    )
+    detect.add_argument(
+        "--threshold",
+        type=_threshold,
+        default=None,
+        help="auto or integer gray level 0–255",
+    )
+    detect.add_argument("--polarity", choices=("dark", "light"))
+    detect.add_argument("--flat-field", type=Path, help="compatible flat-field record")
+    detect.add_argument(
+        "--overlay", type=Path, help="optional full-size diagnostic overlay PNG"
+    )
+    detect.add_argument("--report", type=Path, help="optional detection report JSON")
     args = parser.parse_args()
+    if args.command == "detect":
+        from datumtrace.detection_cli import run_detect
+
+        if args.polarity is not None:
+            args.polarity = (
+                "dark_on_light" if args.polarity == "dark" else "light_on_dark"
+            )
+        status = write_diagnostics(run_detect(args), sys.stderr)
+        if status:
+            raise SystemExit(status)
     if args.command in ("calibrate", "verify"):
         from datumtrace.calibration_cli import (
             run_intrinsics,

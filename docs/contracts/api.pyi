@@ -341,6 +341,8 @@ class Rings:
     inputs: Provenance
     rings: tuple[MetricRing, ...]
 
+    def to_document(self) -> WireDocument: ...
+
 @dataclass(frozen=True, slots=True)
 class DetectionStats:
     valid_pixel_count: int

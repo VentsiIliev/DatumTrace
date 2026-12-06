@@ -64,7 +64,17 @@ from datumtrace.project.wire import (
     read_document,
     strict_json,
 )
-from datumtrace.vision.detection import PixelAnalysis, analyze_frame
+from datumtrace.vision.detection import (
+    DetectionResult,
+    DetectionSettings,
+    DetectionStats,
+    FlatField,
+    PixelAnalysis,
+    Provenance,
+    Rings,
+    analyze_frame,
+    detect_frame,
+)
 from datumtrace.vision.roi import (
     WorkAreaRaster,
     boundary_contact,
@@ -84,19 +94,25 @@ __all__ = [
     "CaptureRecord",
     "CliOverrides",
     "ControlReadback",
+    "DetectionResult",
+    "DetectionSettings",
+    "DetectionStats",
     "Diagnostic",
     "DiagnosticCode",
     "Digest",
     "Failure",
+    "FlatField",
     "Frame",
     "MetricRing",
     "Ok",
     "PixelAnalysis",
     "PlaneSetup",
+    "Provenance",
     "RawPreviewStats",
     "Reference",
     "ResolvedSettings",
     "Result",
+    "Rings",
     "Slot",
     "SourceCapture",
     "Verification",
@@ -115,6 +131,7 @@ __all__ = [
     "check_work_area_binding",
     "contract_result",
     "decode_contract",
+    "detect",
     "diagnose_camera",
     "diagnostic",
     "encode_contract",
@@ -173,6 +190,26 @@ def analyze_pixels(
             polarity=polarity,
             flat_field=flat_field,
         )
+    )
+
+
+def detect(
+    frame: Frame,
+    profile: WireDocument,
+    settings: DetectionSettings,
+    *,
+    capture: CaptureRecord,
+    work_area: WorkArea | None = None,
+    flat_field: FlatField | None = None,
+) -> DetectionResult:
+    """Detect one source and return validated metric rings with provenance."""
+    return detect_frame(
+        frame,
+        profile,
+        settings,
+        capture=capture,
+        work_area=work_area,
+        flat_field=flat_field,
     )
 
 
