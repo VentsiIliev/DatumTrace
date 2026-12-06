@@ -1,12 +1,25 @@
 """Normative Python 3.11 interface sketch for the future datumtrace.app facade."""
 
+from collections.abc import Callable
+from concurrent.futures import Future
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Generic, Literal, NewType, Protocol, TypeAlias, TypeVar
+from threading import Event
+from typing import (
+    Generic,
+    Literal,
+    NewType,
+    Protocol,
+    TypeAlias,
+    TypeVar,
+)
 
 import numpy as np
 from numpy.typing import NDArray
+
+_T = TypeVar("_T")
 
 Digest = NewType("Digest", str)
 PointPx: TypeAlias = tuple[float, float]
@@ -87,7 +100,67 @@ class WireDocument:
 
     def as_dict(self) -> dict[str, object]: ...
 
-_T = TypeVar("_T")
+@dataclass(frozen=True, slots=True)
+class ProjectSnapshot:
+    root: Path
+    revision: int
+    manifest: WireDocument
+    def asset_path(self, field: str) -> Path | None: ...
+
+@dataclass(frozen=True, slots=True)
+class RevisionGuard:
+    current: bool
+    snapshot: ProjectSnapshot
+
+class ProjectStore:
+    def __init__(self, root: Path) -> None: ...
+    @classmethod
+    def create(cls, root: Path, *, created_at: datetime) -> ProjectStore: ...
+    def snapshot(self) -> ProjectSnapshot: ...
+    def revision_guard(
+        self, expected_revision: int
+    ) -> AbstractContextManager[RevisionGuard]: ...
+    def commit(
+        self,
+        *,
+        expected_revision: int,
+        assets: dict[str, bytes | None] | None = None,
+        review_sha256: str | None = None,
+    ) -> Result[ProjectSnapshot]: ...
+
+@dataclass(frozen=True, slots=True)
+class JobToken:
+    request_id: int
+    revision: int
+    kind: Literal["preview", "explicit"]
+
+@dataclass(frozen=True, slots=True)
+class JobOutcome(Generic[_T]):
+    token: JobToken
+    status: Literal["completed", "cancelled", "obsolete"]
+    value: _T | None = None
+
+class SingleWorker:
+    def __init__(self, *, preview_debounce_seconds: float = 0.25) -> None: ...
+    @property
+    def revision(self) -> int: ...
+    def submit_preview(
+        self,
+        snapshot: _T,
+        operation: Callable[[_T, Event], object],
+        *,
+        revision: int,
+    ) -> Future[JobOutcome[object]]: ...
+    def submit_explicit(
+        self,
+        snapshot: _T,
+        operation: Callable[[_T, Event], object],
+        *,
+        revision: int,
+    ) -> Future[JobOutcome[object]]: ...
+    def advance_revision(self, revision: int) -> None: ...
+    def is_current(self, token: JobToken) -> bool: ...
+    def close(self, *, wait: bool = True) -> None: ...
 
 @dataclass(frozen=True, slots=True)
 class Diagnostic:
@@ -618,6 +691,7 @@ def publish_baseline(
     reviewed_sha256: Digest | None,
     overwrite: bool,
     allow_unverified: bool,
+    revision_guard: AbstractContextManager[RevisionGuard] | None = None,
 ) -> tuple[Diagnostic, ...]: ...
 def reconstruct(
     rings: Rings,

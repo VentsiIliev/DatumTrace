@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import ezdxf
 import pytest
 
-from datumtrace import app, cli
+from datumtrace import app, cli, export_cli
+from datumtrace.project.generation import ProjectStore
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs" / "contracts" / "fixtures"
 RINGS = FIXTURES / "synthetic_rings.json"
@@ -117,6 +120,64 @@ def test_export_requires_matching_review_and_publishes_paired_report(
         cli.main()
     assert exit_info.value.code == 4
     assert not mismatch_path.exists()
+
+
+def test_publish_revision_guard_blocks_obsolete_project(tmp_path) -> None:
+    rings_result = app.load_contract(app.Slot.RINGS, RINGS)
+    settings = app.resolve_cli_settings(SETTINGS)
+    assert isinstance(rings_result, app.Ok)
+    rings = rings_result.value
+    reconstruction_settings = app.ReconstructionSettings(
+        settings.fit_enabled,
+        settings.tolerance_mm,
+        settings.corner_angle_deg,
+        settings.origin_mode,
+        settings.target,
+        settings.polyline_mode,
+        settings.regularize,
+        settings.splines,
+    )
+    reviewed = app.preview_baseline(
+        rings,
+        reconstruction_settings,
+        expected_holes=None,
+        allow_unverified=True,
+        report_requested=True,
+    )
+    assert isinstance(reviewed, app.Ok)
+    review = reviewed.value
+    store = ProjectStore.create(
+        tmp_path / "project", created_at=datetime(2026, 12, 6, tzinfo=UTC)
+    )
+    edit = store.commit(expected_revision=0, assets={"source_path": b"source"})
+    assert isinstance(edit, app.Ok)
+
+    output = tmp_path / "obsolete.dxf"
+    report_path = tmp_path / "obsolete.json"
+    report_data = export_cli._report(
+        rings,
+        review,
+        settings,
+        SimpleNamespace(settings=SETTINGS),
+        status="success",
+        dxf_path=output,
+    )
+    diagnostics = app.publish_baseline(
+        rings,
+        review,
+        settings=reconstruction_settings,
+        expected_holes=None,
+        out_path=output,
+        report_path=report_path,
+        report_data=report_data,
+        reviewed_sha256=review.review_sha256,
+        overwrite=False,
+        allow_unverified=True,
+        revision_guard=store.revision_guard(0),
+    )
+    assert [item.code for item in diagnostics] == ["OBSOLETE_REVISION"]
+    assert not output.exists()
+    assert not report_path.exists()
 
 
 def test_fitted_entity_export_is_review_bound_and_reopened(

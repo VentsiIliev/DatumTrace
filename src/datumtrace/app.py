@@ -2,10 +2,12 @@
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from datumtrace.app_jobs import JobOutcome, JobToken, SingleWorker
 from datumtrace.calibration import intrinsics, plane
 from datumtrace.calibration import reference as reference_calibration
 from datumtrace.calibration.charuco import Board
@@ -77,6 +79,7 @@ from datumtrace.project.evidence import (
     check_work_area_binding,
     imaging_signature,
 )
+from datumtrace.project.generation import ProjectSnapshot, ProjectStore, RevisionGuard
 from datumtrace.project.semantics import validate_relationships
 from datumtrace.project.settings import (
     CliOverrides,
@@ -144,6 +147,8 @@ __all__ = [
     "Frame",
     "Geometry",
     "GeometryStats",
+    "JobOutcome",
+    "JobToken",
     "Line",
     "MetricRing",
     "Ok",
@@ -151,13 +156,17 @@ __all__ = [
     "PlaneSetup",
     "Polyline",
     "Primitive",
+    "ProjectSnapshot",
+    "ProjectStore",
     "Provenance",
     "RawPreviewStats",
     "ReconstructionSettings",
     "Reference",
     "ResolvedSettings",
     "Result",
+    "RevisionGuard",
     "Rings",
+    "SingleWorker",
     "Slot",
     "SourceCapture",
     "Verification",
@@ -333,6 +342,7 @@ def publish_baseline(
     reviewed_sha256: Digest | None,
     overwrite: bool,
     allow_unverified: bool,
+    revision_guard: AbstractContextManager[RevisionGuard] | None = None,
 ) -> tuple[Diagnostic, ...]:
     """Publish a reviewed baseline DXF with provenance-aware report ordering."""
     try:
@@ -414,32 +424,42 @@ def publish_baseline(
     if report_path is not None and report_path.resolve() == out_path.resolve():
         return (diagnostic("INVALID_PATH", "export"),)
 
-    if independent:
-        assert report_path is not None and report_data is not None
-        report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
-        if report_error is not None:
-            return (report_error,)
+    def publish_files() -> tuple[Diagnostic, ...]:
+        if independent:
+            assert report_path is not None and report_data is not None
+            report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
+            if report_error is not None:
+                return (report_error,)
+            dxf_error = atomic_publish(out_path, review.dxf.data, overwrite=overwrite)
+            if dxf_error is not None:
+                if dxf_error.code == "COMMIT_DURABILITY_UNKNOWN":
+                    return (dxf_error,)
+                return (
+                    diagnostic("UNPAIRED_REPORT", "export", artifact=str(report_path)),
+                )
+            return ()
+
         dxf_error = atomic_publish(out_path, review.dxf.data, overwrite=overwrite)
         if dxf_error is not None:
-            if dxf_error.code == "COMMIT_DURABILITY_UNKNOWN":
-                return (dxf_error,)
-            return (diagnostic("UNPAIRED_REPORT", "export", artifact=str(report_path)),)
+            return (dxf_error,)
+        if report_path is not None and report_data is not None:
+            report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
+            if report_error is not None:
+                if report_error.code == "COMMIT_DURABILITY_UNKNOWN":
+                    return (report_error,)
+                return (
+                    diagnostic(
+                        "DXF_PUBLISHED_REPORT_FAILED", "export", artifact=str(out_path)
+                    ),
+                )
         return ()
 
-    dxf_error = atomic_publish(out_path, review.dxf.data, overwrite=overwrite)
-    if dxf_error is not None:
-        return (dxf_error,)
-    if report_path is not None and report_data is not None:
-        report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
-        if report_error is not None:
-            if report_error.code == "COMMIT_DURABILITY_UNKNOWN":
-                return (report_error,)
-            return (
-                diagnostic(
-                    "DXF_PUBLISHED_REPORT_FAILED", "export", artifact=str(out_path)
-                ),
-            )
-    return ()
+    if revision_guard is None:
+        return publish_files()
+    with revision_guard as guard:
+        if not guard.current:
+            return (diagnostic("OBSOLETE_REVISION", "app"),)
+        return publish_files()
 
 
 def load_contract(slot: Slot, path: Path) -> Result[WireDocument]:
