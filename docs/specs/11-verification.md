@@ -78,6 +78,7 @@ CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/
 | M3/M4, T5–T8/T15–T18/T28/T45–T46 | [DXF interchange and finite arc examples](../reference/test_cad_reference.py). Production fitting, topology verification and FreeCAD round trip remain required. |
 | M5, T47 | [Synthetic dataset generator](../reference/qualification_oracle.py) and [join/registration checks](../reference/test_qualification_reference.py). Numeric oracle results cannot qualify the rig. |
 | M6a/M6r, T11/T21/T34 | [Screen designs](../reference/desktop.html) and [interaction states](19-desktop-design.md). GUI test coverage requires the real PySide6 application. |
+| M6a-4, T11/T12/T38 | [Named-machine desktop and Work Area measurements](../evidence/desktop-performance.md), with raw samples, timing endpoints and remaining workspace checks. |
 | M7 | [Build, installation and publication matrix](21-commercial-delivery.md). Record the real artifact hashes and approved dependency review before release. |
 
 ## Revision 1.3 review resolutions

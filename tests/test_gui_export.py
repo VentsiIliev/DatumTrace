@@ -9,6 +9,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from datumtrace import app, cli
@@ -156,7 +158,10 @@ def test_export_guard_prevents_writes_after_revision_change_or_cancel(
     try:
         _wait_for(entered.is_set)
         if cancel:
-            dialog.reject()
+            assert dialog._close.isEnabled()
+            QTest.mouseClick(dialog._close, Qt.MouseButton.LeftButton)
+            assert dialog._cancel.is_set()
+            assert dialog._publish_job is not None and not dialog._publish_job.done()
         else:
             assert isinstance(store.commit(expected_revision=snapshot.revision), app.Ok)
     finally:
