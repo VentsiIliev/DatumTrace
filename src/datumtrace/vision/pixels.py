@@ -40,7 +40,13 @@ def undistort(frame: Frame, matrix: Points, dist: Points) -> tuple[Gray, Mask]:
     return np.asarray(remapped, dtype=np.uint8), valid
 
 
-def masked_gaussian(image: Gray, valid: Mask) -> Points:
+def masked_gaussian(image: Gray | Points, valid: Mask) -> Points:
+    if image.ndim != 2 or valid.dtype != np.bool_ or valid.shape != image.shape:
+        raise ValueError(
+            "Masked smoothing requires matching 2D image and boolean mask."
+        )
+    if not np.isfinite(image).all():
+        raise ValueError("Masked smoothing input must be finite.")
     data = np.where(valid, image, 0).astype(np.float64)
     weights = gaussian_filter(
         valid.astype(np.float64), 1.0, mode="constant", truncate=4.0
@@ -50,6 +56,8 @@ def masked_gaussian(image: Gray, valid: Mask) -> Points:
 
 
 def otsu_level(values: Points) -> float:
+    if values.size == 0 or not np.isfinite(values).all():
+        raise ValueError("Threshold data must be nonempty and finite.")
     histogram = np.bincount(
         np.clip(np.floor(values + 0.5), 0, 255).astype(np.intp), minlength=256
     )

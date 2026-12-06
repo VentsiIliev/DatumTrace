@@ -132,5 +132,9 @@ selection. An unbound or stale saved selection raises a structured diagnostic;
 it is never replaced implicitly. `rasterize_work_area` returns the half-open
 full-frame crop, selection mask, valid-remap mask, margin-filtered usable mask
 and pixel counts. `boundary_contact` checks foreground samples against the
-selection, image and remap safety bands. Detection and contour extraction are
-added in the subsequent vision issue.
+selection, image and remap safety bands. `datumtrace.app.analyze_pixels`
+provides deterministic undistortion, Work Area masking, optional flat-field
+correction, normalized Gaussian smoothing, exact auto-threshold selection,
+foreground labels and original subpixel contour samples. It is a synthetic-safe
+pixel operation; production capture verification, metric rings and run/export
+wiring remain subsequent deliverables.

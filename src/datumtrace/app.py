@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from datumtrace.calibration import intrinsics, plane
 from datumtrace.calibration import reference as reference_calibration
@@ -34,6 +35,7 @@ from datumtrace.diagnostics import (
     exit_code,
     order_diagnostics,
 )
+from datumtrace.geometry.homography import Points
 from datumtrace.geometry.model import WorkArea
 from datumtrace.project.evidence import (
     CaptureRecord,
@@ -61,6 +63,7 @@ from datumtrace.project.wire import (
     read_document,
     strict_json,
 )
+from datumtrace.vision.detection import PixelAnalysis, analyze_frame
 from datumtrace.vision.roi import (
     WorkAreaRaster,
     boundary_contact,
@@ -86,6 +89,7 @@ __all__ = [
     "Failure",
     "Frame",
     "Ok",
+    "PixelAnalysis",
     "PlaneSetup",
     "RawPreviewStats",
     "Reference",
@@ -97,6 +101,7 @@ __all__ = [
     "WireDocument",
     "WorkArea",
     "WorkAreaRaster",
+    "analyze_pixels",
     "attest_file_capture",
     "boundary_contact",
     "calibrate_intrinsics",
@@ -138,6 +143,34 @@ def contract_result(operation: Callable[[], T]) -> Result[T]:
             "Unexpected contract adapter failure", exc_info=True
         )
         return Failure((diagnostic("INTERNAL_ERROR", "app"),))
+
+
+def analyze_pixels(
+    frame: Frame,
+    camera_matrix: Points,
+    distortion: Points,
+    work_area: WorkArea,
+    *,
+    imaging_signature: Digest,
+    pose_id: str,
+    threshold: float | Literal["auto"] = "auto",
+    polarity: Literal["dark_on_light", "light_on_dark"] = "dark_on_light",
+    flat_field: Frame | None = None,
+) -> Result[PixelAnalysis]:
+    """Run the deterministic, synthetic-safe Stage 2 pixel processing core."""
+    return contract_result(
+        lambda: analyze_frame(
+            frame,
+            camera_matrix,
+            distortion,
+            work_area,
+            imaging_signature=imaging_signature,
+            pose_id=pose_id,
+            threshold=threshold,
+            polarity=polarity,
+            flat_field=flat_field,
+        )
+    )
 
 
 def load_contract(slot: Slot, path: Path) -> Result[WireDocument]:

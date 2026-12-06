@@ -273,6 +273,18 @@ class WorkAreaRaster:
     selected_fraction: float
 
 @dataclass(frozen=True, slots=True)
+class PixelAnalysis:
+    undistorted: NDArray[np.uint8]
+    valid_remap_mask: NDArray[np.bool_]
+    raster: WorkAreaRaster
+    smoothed: NDArray[np.float64]
+    threshold_level: float
+    signed_score: NDArray[np.float64]
+    foreground: NDArray[np.bool_]
+    components: NDArray[np.int32]
+    contours_xy: tuple[NDArray[np.float64], ...]
+
+@dataclass(frozen=True, slots=True)
 class FlatField:
     frame: Frame
     imaging_signature: Digest
@@ -514,6 +526,18 @@ def verify_reference(
     verified_at: datetime,
     cancel: CancelCheck | None = None,
 ) -> CalibrationResult: ...
+def analyze_pixels(
+    frame: Frame,
+    camera_matrix: Matrix3,
+    distortion: Distortion,
+    work_area: WorkArea,
+    *,
+    imaging_signature: Digest,
+    pose_id: str,
+    threshold: Threshold = "auto",
+    polarity: Polarity = "dark_on_light",
+    flat_field: Frame | None = None,
+) -> Result[PixelAnalysis]: ...
 def rasterize_work_area(
     area: WorkArea,
     valid_remap_mask: NDArray[np.bool_],
