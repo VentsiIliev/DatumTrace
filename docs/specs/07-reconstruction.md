@@ -2,9 +2,11 @@
 
 Revision 1.3
 
+The [CAD algorithm specification](18-cad-algorithms.md) freezes the proposal, fitting, snapping and fallback workflow for the M3–M4 fixtures.
+
 ## Fit and validate
 
-Fit the original unsmoothed plane samples. A 0.05 mm cyclic resample and 0.2 mm smoothing window may be used for curvature and split proposals. Locate corners with a 0.5 mm turning-angle window and the default 25° threshold. Detect candidate line-to-arc transitions from changes in curvature, and permit moving a split by up to 1 mm to reduce the adjacent maximum residual without changing cyclic order. Exact split estimator and tie handling are frozen against the designated fixtures in M4. Tie-break by original traversal order and then simpler model.
+Fit the original unsmoothed plane samples. A 0.05 mm cyclic resample and 0.2 mm smoothing window may be used for curvature and split proposals. Locate corners with a 0.5 mm turning-angle window and the default 25° threshold. Detect candidate line-to-arc transitions from changes in curvature, and permit moving a split by up to 1 mm to reduce the adjacent maximum residual without changing cyclic order. Exact split estimator and tie handling are defined in the linked CAD algorithm specification. Tie-break by original traversal order and then simpler model.
 
 Try whole-ring circle only with full monotone coverage and residual within tolerance. For each span try a finite TLS line (minimum 0.5 mm), then a geometrically refined circle arc (at least eight samples, 10° minimum sweep and radius 0.5–5000 mm). Represent arcs internally as center, radius, start angle and signed sweep in radians. Reject repeated endpoint and full-circle arcs, ill-conditioning, nonfinite outputs and nonmonotone coverage. Use distance to the finite segment or finite swept curve. Outliers excluded during solving are still included in validation. If fitting fails, use Douglas–Peucker polyline fallback in plane units and flag it. When fitting is disabled the original measured ring is the validated polyline.
 

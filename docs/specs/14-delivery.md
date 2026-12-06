@@ -2,6 +2,8 @@
 
 Revision 1.3
 
+The [packaging and distribution specification](21-commercial-delivery.md) defines clean-install checks, dependency inventory and owner-approved publishing.
+
 | Deliverable | Required content |
 | --- | --- |
 | README and quickstart | Original image, overlay and CAD result, pipeline explanation, reproducible CLI commands, measured results with limitations and the tested footprint/thickness. |

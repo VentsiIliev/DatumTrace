@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DatumTrace desktop screen reference</title>
+<style>
+:root{color-scheme:light;--bg:#edf1f3;--panel:#fff;--raised:#f3f6f7;--ink:#172933;--muted:#465d68;--line:#c5d0d5;--accent:#116658;--accent-text:#fff;--accent-bg:#dcefe9;--warn-bg:#fff0d6;--warn:#794708;--view:#dce6e9;--grid:#b5c8cf;--shape:#344c57;--stroke:#216f5d;--shadow:#142b3519}
+:root:has(#dark:checked){color-scheme:dark;--bg:#121c23;--panel:#1a2931;--raised:#21343d;--ink:#f0f7f8;--muted:#b7cbd2;--line:#46616b;--accent:#a9e9d8;--accent-text:#16322a;--accent-bg:#25463e;--warn-bg:#48371c;--warn:#f5d397;--view:#263943;--grid:#3e5863;--shape:#99aab0;--stroke:#70d8bd;--shadow:#0005}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+header.site,main{max-width:1300px;margin:auto;padding:0 24px}header.site{padding-top:34px;padding-bottom:24px}h1{font-size:clamp(30px,5vw,50px);letter-spacing:-.045em;margin:0;font-weight:720;line-height:1.04}
+h2{font-size:22px;letter-spacing:-.025em;margin:0 0 12px}h3{font-size:16px;margin:0 0 9px}p{margin:.45rem 0}main section{margin-bottom:38px;scroll-margin-top:12px}
+.desc,.muted,label small{color:var(--muted)}nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:19px;align-items:center}nav a,.toggle{color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:var(--panel);text-decoration:none}.toggle{margin-left:auto}
+.window{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);box-shadow:0 9px 26px var(--shadow)}
+.titlebar,.toolbar,.foot,.topline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.titlebar,.foot{background:var(--raised)}.toolbar{justify-content:flex-start;flex-wrap:wrap}.foot{border-bottom:0;border-top:1px solid var(--line)}
+.toolbar .spacer,.foot .spacer{flex:1}.pill{font-size:12px;font-weight:650;border-radius:20px;padding:3px 9px;background:var(--accent-bg);color:var(--ink);white-space:nowrap}
+button{color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:6px 11px;border-radius:6px;font:inherit;white-space:nowrap}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-text);font-weight:620}button[disabled]{opacity:.57}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.workspace{display:grid;grid-template-columns:244px minmax(0,1.12fr) minmax(0,1fr)}
+.side{padding:14px;border-right:1px solid var(--line)}
+.pane{min-width:0;border-right:1px solid var(--line)}.pane:last-child{border-right:none}.pane>div:first-child{padding:10px 12px;border-bottom:1px solid var(--line)}
+.field{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px solid var(--line)}.field:last-child{border-bottom:0}
+.viewport{position:relative;min-height:290px;aspect-ratio:1.5;background:var(--view);overflow:hidden}
+.grid{background-color:var(--view);background-image:linear-gradient(to right,var(--grid) 1px,transparent 1px),linear-gradient(to bottom,var(--grid) 1px,transparent 1px);background-size:27px 27px;background-position:center}
+.panel-image{background:radial-gradient(ellipse at 42% 42%,#e0e9eb,#acb9bf);}.part{display:block;position:absolute;inset:23% 18%;border-radius:18px 22px 10px 16px;background:var(--shape);transform:rotate(-8deg)}
+.part i{position:absolute;background:var(--view);border-radius:50%;width:14%;aspect-ratio:1;top:23%;left:18%}.part i:nth-child(2){left:59%;width:18%;top:40%}
+.source .part{background:#344c57}.source .part i{background:#d6e0e4}.cad .part{background:transparent;border:2px solid var(--stroke);transform:none}.cad .part i{border:2px solid var(--stroke);background:transparent}
+.cad .part::after{content:"";position:absolute;inset:4px;border:1px dashed var(--stroke);border-radius:13px 17px 7px 13px}.axis{position:absolute;bottom:15px;left:15px;font:12px ui-monospace,monospace;background:var(--panel);padding:4px 8px;border-radius:5px}
+.callout{padding:8px 11px;border-radius:6px;background:var(--warn-bg);color:var(--warn);margin:9px 0;font-weight:560}
+.inspector{display:flex;justify-content:space-between;gap:6px;padding:9px 12px;color:var(--muted);font-size:13px}
+.dialog{max-width:1060px;margin:auto}.body{display:grid;grid-template-columns:minmax(0,1fr) 265px}.body>.side{border-right:none;border-left:1px solid var(--line)}
+.selection{position:absolute;inset:11% 10%;border:2px solid #206e5c;box-shadow:0 0 0 300px #102f4655}.selection::after{content:"";position:absolute;inset:12px;border:2px dashed #fff9}
+.handle{position:absolute;background:white;border:2px solid #206e5c;width:12px;height:12px;z-index:1}.tl{left:-6px;top:-6px}.tr{right:-6px;top:-6px}.bl{left:-6px;bottom:-6px}.br{right:-6px;bottom:-6px}
+.wizard,.export{display:grid;grid-template-columns:245px 1fr}.steps{padding:18px;border-right:1px solid var(--line);background:var(--raised)}.steps p{padding:7px 8px}.steps .active{background:var(--accent-bg);border-radius:6px;font-weight:650}.dialog-content{padding:18px}.control{display:flex;gap:9px;align-items:center;margin:10px 0}.control label{min-width:70px;color:var(--muted)}
+input[type=text],select{border:1px solid var(--line);padding:6px 8px;border-radius:6px;color:var(--ink);background:var(--panel);font:inherit;min-width:0}.control input[type=text]{flex:1}.code{font:13px ui-monospace,monospace}
+.metric{font-size:26px;font-weight:690}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}.facts div{background:var(--raised);border:1px solid var(--line);padding:8px;border-radius:8px}
+@media(max-width:850px){.workspace{grid-template-columns:180px minmax(0,1fr)}.workspace .cad{grid-column:2}.viewport{min-height:210px}.body{grid-template-columns:minmax(0,1fr) 205px}.wizard,.export{grid-template-columns:180px 1fr}}
+@media(max-width:550px){header.site,main{padding-left:12px;padding-right:12px}.workspace,.body,.wizard,.export{display:block}.steps,.side{border:0!important}.toggle{margin-left:0}.facts{grid-template-columns:1fr}.control{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="site">
+<h1>DatumTrace desktop</h1>
+<p class="desc">Visual reference for the PySide6 workspace and dialogs. All shown values are illustrative.</p>
+<nav aria-label="Screen references"><a href="#workspace">Workspace</a><a href="#work-area">Work Area</a><a href="#calibration">Calibration</a><a href="#export">Export</a><a href="#capture">Capture diagnostics</a><label class="toggle"><input id="dark" type="checkbox"> Dark theme</label></nav>
+</header>
+<main>
+<section id="workspace">
+<h2>Workspace</h2>
+<div class="window">
+<div class="titlebar"><strong>DatumTrace · Bracket inspection</strong><span class="pill">Verified setup</span></div>
+<div class="toolbar"><button>Import</button><button>Capture</button><button>Work Area</button><button>Calibrate</button><button>Detect</button><button>Optimize</button><span class="spacer"></span><button class="primary">Export…</button></div>
+<div class="workspace">
+<aside class="side"><h3>Detection</h3><div class="field"><span>Threshold</span><strong>Auto</strong></div><div class="field"><span>Polarity</span><strong>Dark on light</strong></div><div class="field"><span>Work Area</span><strong>Rectangle</strong></div><div class="field"><span>Flat field</span><strong>Off</strong></div><h3 style="margin-top:22px">Reconstruction</h3><div class="field"><span>Tolerance</span><strong>0.10 mm</strong></div><div class="field"><span>Target</span><strong>CAD</strong></div></aside>
+<div class="pane source"><div><strong>Source</strong> <span class="muted">· Undistorted px</span></div><div class="viewport panel-image" role="img" aria-label="Undistorted silhouette with two holes"><span class="part"><i></i><i></i></span></div><div class="inspector"><span>Mask · Outline</span><span class="code">1280 × 960 px</span></div></div>
+<div class="pane cad"><div><strong>CAD</strong> <span class="muted">· Measured and fit</span></div><div class="viewport grid" role="img" aria-label="Measured and fitted outline in millimetres"><span class="part"><i></i><i></i></span><span class="axis">Y ↑　X →　mm</span></div><div class="inspector"><span>Ring 0 · Outer</span><span class="code">120.00 × 78.40 mm</span></div></div>
+</div>
+<div class="foot"><span>1 outer · 2 holes</span><span class="muted">Candidate ready for review</span></div>
+</div>
+</section>
+<section id="work-area">
+<h2>Work Area editor</h2>
+<div class="window dialog">
+<div class="titlebar"><strong>Work Area · Frozen undistorted frame</strong><span class="pill">Rectangle mode</span></div>
+<div class="toolbar"><button>Rectangle</button><button>Quadrilateral</button><button>Fit</button><button aria-label="Zoom out">−</button><button aria-label="Zoom in">+</button></div>
+<div class="body">
+<div class="viewport panel-image source" role="img" aria-label="Rectangle selection with four handles and dashed inner margin"><span class="part"><i></i><i></i></span><span class="selection"><i class="handle tl"></i><i class="handle tr"></i><i class="handle bl"></i><i class="handle br"></i></span></div>
+<aside class="side"><h3>Selection bounds</h3><div class="field"><span>Width × height</span><strong>960 × 700 px</strong></div><div class="field"><span>Plane bounds</span><strong>180 × 132 mm</strong></div><div class="field"><span>Safety margin</span><strong>10 px</strong></div><div class="field"><span>Plane area</span><strong>23,410 mm²</strong></div><p class="muted">Dashed line marks the inner guard band.</p></aside>
+</div>
+<div class="foot"><button>Reset to full frame</button><span class="spacer"></span><button>Cancel</button><button class="primary">Apply</button></div>
+</div>
+</section>
+<section id="calibration">
+<h2>Calibration wizard</h2>
+<div class="window dialog">
+<div class="titlebar"><strong>Verify camera setup</strong><span class="pill">Reference verification</span></div>
+<div class="wizard">
+<aside class="steps"><p>Camera and setup</p><p>Board views</p><p>Intrinsics review</p><p>Plane mapping</p><p class="active">Reference verification</p></aside>
+<div class="dialog-content"><h3>Independent reference</h3><p class="muted">Session B17 · Pose P3</p><div class="facts"><div>Declared<span class="metric" style="display:block">80.00</span>mm</div><div>Measured<span class="metric" style="display:block">80.06</span>mm</div><div>Deviation<span class="metric" style="display:block">+0.06</span>mm</div></div><p><strong>Passed</strong> · limit ±0.30 mm</p><button>Capture reference again</button></div>
+</div>
+<div class="foot"><button>Back</button><span class="spacer"></span><button>Cancel</button><button class="primary">Save profile</button></div>
+</div>
+</section>
+<section id="export">
+<h2>Export review</h2>
+<div class="window dialog">
+<div class="titlebar"><strong>Export DXF</strong><span class="pill">Current candidate</span></div>
+<div class="export">
+<aside class="steps"><h3>Geometry</h3><div class="field"><span>Outer</span><strong>1</strong></div><div class="field"><span>Holes</span><strong>2</strong></div><div class="field"><span>Output</span><strong>R2010 · mm</strong></div></aside>
+<div class="dialog-content"><div class="control"><label for="output">Output</label><input id="output" type="text" value="bracket.dxf" readonly><button>Browse…</button></div><div class="control"><label for="target">Target</label><select id="target"><option>CAD</option><option>CAM</option></select><label for="origin">Origin</label><select id="origin"><option>Lower-left</option><option>Centroid</option></select></div><div class="callout">One ring uses polyline fallback. Inspect the marked outline before export.</div><label><input type="checkbox"> I reviewed this candidate</label></div>
+</div>
+<div class="foot"><span class="muted">Audit follows staging and re-read.</span><span class="spacer"></span><button>Cancel</button><button disabled>Export DXF</button></div>
+</div>
+</section>
+<section id="capture">
+<h2>Capture diagnostics</h2>
+<div class="window dialog">
+<div class="titlebar"><strong>Camera diagnostics</strong><span class="pill">Camera connected</span></div>
+<div class="body">
+<div class="viewport panel-image" aria-label="Empty backlight preview" role="img"><span class="axis">Empty panel · undistorted preview</span></div>
+<aside class="side"><h3>Imaging setup</h3><div class="field"><span>Device</span><strong>USB camera</strong></div><div class="field"><span>Mode</span><strong>1280 × 960</strong></div><div class="field"><span>Focus readback</span><strong>Unavailable</strong></div><div class="field"><span>Uniformity</span><strong>6.1%</strong></div><p class="muted">Confirm focus is fixed before qualification.</p></aside>
+</div>
+<div class="foot"><button>Work Area…</button><span class="spacer"></span><button>Close</button><button class="primary">Capture original</button></div>
+</div>
+</section>
+</main>
+</body>
+</html>

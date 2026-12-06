@@ -2,6 +2,8 @@
 
 Revision 1.3
 
+Use the [qualification dataset and correspondence specification](20-qualification-dataset.md) and the [reference suite](../reference/README.md) for executable synthetic checks.
+
 ## Physical qualification
 
 Predeclare the fixture plan before evaluation. Record the rig, validated region, envelope and placements. Use P1, a 3 mm acrylic rounded rectangle with three round holes (nominal diameters 6, 10 and 20 mm) and an 8 × 30 mm slot; P2, a 1.5 mm irregular sheet-metal outline; and P3, a 6 mm plate for stress testing. Record actual thickness and dimensions. Use independently manufactured parts and instrument values. Predeclare feature applicability and expected topology including slots. At least two of these fixtures must qualify inside the requested envelope. If the rig cannot support both, redesign the qualifying fixtures and secure owner review before testing. Capture 10 repeats at center, left and right for each part, with small rotations, 90 captures total. Test the boundary of the claimed footprint and the claimed thickness limit explicitly. Record induced changes if an extra fixture is needed. Verify the reference at both ends of each session. Failure at the end invalidates qualification evidence for the session.
@@ -66,6 +68,17 @@ Report measurement records are objects with `part_id`, `feature_id`, `kind`, `po
 The [P0 fixture tests](../contracts/test_contracts.py) prove schema, hash and catalog properties. The [scenario walkthrough](../contracts/fixtures/README.md) defines additional expected runtime behavior for M0a and downstream tickets. T49–T52 include checks to implement against the actual adapters once they exist.
 
 CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/install. Explicitly mark hardware, manual FreeCAD and developer performance checks. Test physical failure fixtures for out-of-focus, one-sided shadow, missing board and overlap. Missing board during calibration is blocking. Focus, shadow and overlap are not universally identifiable from one silhouette. Record observed detection behavior and prevent publication on a declared fixture/quality mismatch. Current status is planning only, with no passing implementation or physical gate evidence.
+
+## Reference suite links and evidence boundaries
+
+| Ticket | Reference inputs and evidence |
+| --- | --- |
+| M1a/M1b, T1/T2/T41–T43 | [Known projected camera views and board conventions](../reference/test_calibration_reference.py). Physical G1 still requires the actual rig and reference. |
+| M2r–M2b, T20/T29–T40 | [Synthetic image and numerical pixel cases](../reference/test_vision_reference.py). Full detector integration, timing and physical accuracy remain stage checks. |
+| M3/M4, T5–T8/T15–T18/T28/T45–T46 | [DXF interchange and finite arc examples](../reference/test_cad_reference.py). Production fitting, topology verification and FreeCAD round trip remain required. |
+| M5, T47 | [Synthetic dataset generator](../reference/qualification_oracle.py) and [join/registration checks](../reference/test_qualification_reference.py). Numeric oracle results cannot qualify the rig. |
+| M6a/M6r, T11/T21/T34 | [Screen designs](../reference/desktop.html) and [interaction states](19-desktop-design.md). GUI test coverage requires the real PySide6 application. |
+| M7 | [Build, installation and publication matrix](21-commercial-delivery.md). Record the real artifact hashes and approved dependency review before release. |
 
 ## Revision 1.3 review resolutions
 

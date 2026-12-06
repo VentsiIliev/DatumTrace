@@ -2,6 +2,8 @@
 
 Revision 1.3
 
+The [calibration algorithm specification](16-calibration-algorithms.md) defines the numeric conventions, fits and reference-rectangle procedure used by M1a and M1b.
+
 ## Rig and diagnostics
 
 Use a rigid mount, a diffuse backlight warmed up for five minutes and fixed, read-back camera settings. Inventory Linux V4L2 devices, negotiated resolution, and available control ranges. An unsupported readback is unknown. An operator must confirm fixed operation for essential controls whose values cannot be read. If essential controls cannot be fixed in practice, the rig cannot qualify. Record original lossless camera captures, histograms and descriptive Laplacian variance. Measure empty-panel uniformity as (p95−p5)/median over valid selected pixels. Zero median fails. Aim for uniformity ≤ 10%, background 230–250 and silhouette < 30 on the descriptive histogram. Use the same imaging configuration for a flat field. Raw Work Area drafts and diagnostics use pixel units. Measure and log camera height, board offset, part thickness and tested footprint. Keep camera, panel and optics fixed between exposures.

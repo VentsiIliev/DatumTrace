@@ -34,4 +34,13 @@ Revision 1.3
 | D23 | CLI publication requires the current preview digest. It binds measured rings, the actual CAD candidate, reconstruction identity and resolved reconstruction settings. |
 | D24 | Use the diagnostic catalog as the source for code metadata and precedence in both CLI and GUI. Preserve failure effects on destinations and report partial publication explicitly. |
 
+## P1 algorithm refinements
+
+| ID | Decision |
+| --- | --- |
+| D25 | Use measured Y-up ChArUco correspondence coordinates, a deterministic numeric fit and a separately verified reference rectangle. Apply the existing G1 thresholds. |
+| D26 | Define remap validity by active nonzero-weight bilinear taps, use one masked score for labels/contours, and test required checkpoints with generated pixel scenes. |
+| D27 | Keep measured rings immutable and validate deterministic finite CAD candidates, including joints and fallbacks, against original geometry and CAD reopen. |
+| D28 | Record feature correspondences explicitly and register with a proper rigid transform. Keep synthetic qualification examples separate from physical evidence. |
+
 D16–D18 record owner-confirmed decisions. The remaining review resolutions were made under the owner's delegation for revision 1.3. Reopen a decision through an ADR and update the traceability table in [Verification](11-verification.md). The owner signs off on the measured envelope, G1, G2, and any later change to release scope or accuracy claims.

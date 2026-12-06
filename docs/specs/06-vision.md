@@ -2,6 +2,8 @@
 
 Revision 1.3
 
+The [vision algorithm specification](17-vision-algorithms.md) defines the numeric operations and executable pixel checkpoints. Work Area behavior remains controlled by [Work Area Selection](15-work-area.md).
+
 1. Preserve original bytes. Load grayscale and require compatible acquisition and capture-session evidence for production detection. Undistort bilinearly at full resolution, with unchanged K and cached maps. Record valid source interpolation support separately from grayscale.
 2. Resolve and apply the Work Area in [its controlling specification](15-work-area.md). Crop to the valid processing bounds. Apply optional compatible flat field and masked Gaussian smoothing before threshold selection.
 3. Compute a signed foreground score with positive values representing foreground in both polarities. Use labels and marching squares on that same scalar field. Check every foreground component and contour against the work area, invalid support and image safety band before simplification or filtering. Report clipping and return an available diagnostic overlay.
