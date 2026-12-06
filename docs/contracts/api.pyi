@@ -315,6 +315,12 @@ class MetricRing:
     parent: int | None
     points_mm: tuple[PointMm, ...]
 
+def canonicalize_metric_rings(
+    contours_xy: tuple[NDArray[np.float64], ...],
+    homography: Matrix3,
+    hull_mm: tuple[PointMm, ...],
+) -> Result[tuple[MetricRing, ...]]: ...
+
 @dataclass(frozen=True, slots=True)
 class Provenance:
     kind: Literal["verified_capture", "unverified", "synthetic"]

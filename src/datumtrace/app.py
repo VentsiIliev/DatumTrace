@@ -37,6 +37,7 @@ from datumtrace.diagnostics import (
 )
 from datumtrace.geometry.homography import Points
 from datumtrace.geometry.model import WorkArea
+from datumtrace.geometry.rings import MetricRing, canonical_metric_rings
 from datumtrace.project.evidence import (
     CaptureRecord,
     Verification,
@@ -88,6 +89,7 @@ __all__ = [
     "Digest",
     "Failure",
     "Frame",
+    "MetricRing",
     "Ok",
     "PixelAnalysis",
     "PlaneSetup",
@@ -107,6 +109,7 @@ __all__ = [
     "calibrate_intrinsics",
     "calibrate_plane",
     "calibration_digest",
+    "canonicalize_metric_rings",
     "capture_record",
     "check_capture_evidence",
     "check_work_area_binding",
@@ -170,6 +173,15 @@ def analyze_pixels(
             polarity=polarity,
             flat_field=flat_field,
         )
+    )
+
+
+def canonicalize_metric_rings(
+    contours_xy: tuple[Points, ...], homography: Points, hull_mm: Points
+) -> Result[tuple[MetricRing, ...]]:
+    """Validate topology and return canonical plane-millimetre rings."""
+    return contract_result(
+        lambda: canonical_metric_rings(contours_xy, homography, hull_mm)
     )
 
 

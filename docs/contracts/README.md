@@ -137,4 +137,8 @@ provides deterministic undistortion, Work Area masking, optional flat-field
 correction, normalized Gaussian smoothing, exact auto-threshold selection,
 foreground labels and original subpixel contour samples. It is a synthetic-safe
 pixel operation; production capture verification, metric rings and run/export
-wiring remain subsequent deliverables.
+wiring remain subsequent deliverables. `datumtrace.app.canonicalize_metric_rings`
+projects those original full-frame samples through the calibrated homography,
+checks the validated hull and strict containment, and returns one canonical
+outer with every direct hole. It removes only adjacent exact duplicates and
+the explicit closing point; it never simplifies or drops a measured vertex.
