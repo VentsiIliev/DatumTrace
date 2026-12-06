@@ -22,52 +22,6 @@ _IMAGE_EXTENSIONS = {
 }
 
 
-def _camera_from_diagnostics(path: Path) -> app.Result[app.Camera]:
-    try:
-        data = path.read_bytes()
-    except OSError as error:
-        return app.Failure(
-            (
-                app.diagnostic(
-                    "INPUT_NOT_FOUND"
-                    if isinstance(error, FileNotFoundError)
-                    else "INPUT_READ_FAILED",
-                    "cli",
-                    artifact=str(path),
-                ),
-            )
-        )
-    try:
-        snapshot = app.strict_json(data)
-    except (ValueError, OverflowError, RecursionError):
-        return app.Failure(
-            (app.diagnostic("INVALID_JSON", "project", artifact=str(path)),)
-        )
-    try:
-        if snapshot["mode"] != "uncalibrated_raw_full_frame":
-            raise ValueError("Expected a raw camera diagnostics report.")
-        width, height = snapshot["image_size"]
-        return app.Ok(
-            app.Camera(
-                snapshot["device"],
-                (width, height),
-                app.CameraControls(**snapshot["camera_controls"]),
-                "same_k_bilinear_v1",
-            )
-        )
-    except (KeyError, TypeError, ValueError):
-        return app.Failure(
-            (
-                app.diagnostic(
-                    "INVALID_SCHEMA",
-                    "project",
-                    "Expected a DatumTrace camera diagnostics report.",
-                    artifact=str(path),
-                ),
-            )
-        )
-
-
 def _images(directory: Path) -> app.Result[tuple[Path, ...]]:
     try:
         entries = tuple(
@@ -156,7 +110,7 @@ def run_intrinsics(args: Namespace) -> tuple[app.Diagnostic, ...]:
     board = app.load_contract(app.Slot.BOARD, args.board)
     if isinstance(board, app.Failure):
         return board.diagnostics
-    camera = _camera_from_diagnostics(args.camera_diagnostics)
+    camera = app.load_camera_diagnostics(args.camera_diagnostics)
     if isinstance(camera, app.Failure):
         return camera.diagnostics
     training = _images(args.images)

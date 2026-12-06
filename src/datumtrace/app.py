@@ -211,6 +211,7 @@ __all__ = [
     "imaging_signature",
     "issue_camera_capture",
     "list_camera_devices",
+    "load_camera_diagnostics",
     "load_contract",
     "load_project_review",
     "load_project_settings",
@@ -732,6 +733,62 @@ def diagnose_camera(
         return result
     inspection, details = result.value
     return Ok(inspection, details)
+
+
+def load_camera_diagnostics(path: Path) -> Result[Camera]:
+    """Load the camera setup declared by a raw DatumTrace diagnostics report."""
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        return Failure(
+            (
+                diagnostic(
+                    "INPUT_NOT_FOUND"
+                    if isinstance(error, FileNotFoundError)
+                    else "INPUT_READ_FAILED",
+                    "cli",
+                    artifact=str(path),
+                ),
+            )
+        )
+    try:
+        snapshot = strict_json(data)
+    except (ValueError, OverflowError, RecursionError):
+        return Failure((diagnostic("INVALID_JSON", "project", artifact=str(path)),))
+    try:
+        if snapshot["mode"] != "uncalibrated_raw_full_frame":
+            raise ValueError("Expected a raw camera diagnostics report.")
+        device = snapshot["device"]
+        size = snapshot["image_size"]
+        if (
+            not isinstance(device, str)
+            or not device.strip()
+            or not isinstance(size, list)
+            or len(size) != 2
+            or any(
+                type(pixel_count) is not int or pixel_count <= 0 for pixel_count in size
+            )
+        ):
+            raise ValueError("A device and positive image dimensions are required.")
+        return Ok(
+            Camera(
+                device,
+                (size[0], size[1]),
+                CameraControls(**snapshot["camera_controls"]),
+                "same_k_bilinear_v1",
+            )
+        )
+    except (KeyError, TypeError, ValueError):
+        return Failure(
+            (
+                diagnostic(
+                    "INVALID_SCHEMA",
+                    "project",
+                    "Expected a DatumTrace camera diagnostics report.",
+                    artifact=str(path),
+                ),
+            )
+        )
 
 
 def open_live_camera(

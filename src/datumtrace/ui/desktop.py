@@ -158,7 +158,7 @@ class CalibrationWizard(QDialog):
     def _build_setup_page(self) -> None:
         _, form = self._page(
             "1 · Camera and setup",
-            "Load the camera diagnostics for the fixed camera and confirm essential controls when a readback is unavailable. This wizard uses existing captures; it does not open or move a camera.",
+            "Load the diagnostics.json file from <code>datumtrace diagnostics</code> for the same camera and resolution used for your board photos. Confirm essential controls are fixed if a readback is unavailable.",
         )
         self._diagnostics_path = self._add_path(form, "Camera diagnostics JSON")
         self._fixed_controls = QCheckBox(
@@ -268,36 +268,46 @@ class CalibrationWizard(QDialog):
         self._show_stage()
 
     def _load_setup(self) -> bool:
-        path = Path(self._diagnostics_path.text())
-        try:
-            value = app.strict_json(path.read_bytes())
-            if value.get("mode") != "uncalibrated_raw_full_frame":
-                raise ValueError(
-                    "Expected an uncalibrated raw camera diagnostics record."
-                )
-            controls = app.CameraControls(**value["camera_controls"])
-            self._camera = app.Camera(
-                value["device"],
-                tuple(value["image_size"]),
-                controls,
-                "same_k_bilinear_v1",
-            )
-        except (OSError, ValueError, TypeError, KeyError) as error:
-            self._status.setText(f"Camera setup evidence is invalid: {error}")
-            return False
-        controls = self._camera.controls
-        control_readbacks = asdict(controls)
-        unavailable = any(value is None for value in control_readbacks.values())
-        if unavailable and not self._fixed_controls.isChecked():
+        path_text = self._diagnostics_path.text().strip()
+        if not path_text:
             self._status.setText(
-                "Confirm fixed operation for essential controls with unavailable readbacks."
+                "Choose diagnostics.json. Generate it with datumtrace diagnostics using the same camera and resolution as the board photos."
+            )
+            self._diagnostics_path.setFocus()
+            return False
+        result = app.load_camera_diagnostics(Path(path_text))
+        if isinstance(result, app.Failure):
+            self._status.setText(
+                "Could not load camera diagnostics. Choose the diagnostics.json file. "
+                + " ".join(item.message for item in result.diagnostics)
             )
             return False
+        self._camera = result.value
+        control_readbacks = asdict(self._camera.controls)
         readbacks = ", ".join(
             f"{name.replace('_', ' ')}: {value if value is not None else 'Unavailable'}"
             for name, value in control_readbacks.items()
         )
         self._setup_summary.setText(readbacks)
+        automatic = [
+            name.removesuffix("_auto").replace("_", " ")
+            for name, value in control_readbacks.items()
+            if name.endswith("_auto") and value is True
+        ]
+        if automatic:
+            self._status.setText(
+                f"Automatic controls are enabled ({', '.join(automatic)}). "
+                "Set them to manual and generate a fresh diagnostics.json before collecting board views."
+            )
+            return False
+        if (
+            any(value is None for value in control_readbacks.values())
+            and not self._fixed_controls.isChecked()
+        ):
+            self._status.setText(
+                "Confirm fixed operation for essential controls with unavailable readbacks."
+            )
+            return False
         self._status.setText(
             f"Setup loaded: {self._camera.source_id} · {self._camera.image_size[0]} × {self._camera.image_size[1]} px"
         )

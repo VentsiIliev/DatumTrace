@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -66,6 +67,71 @@ def test_workspace_and_calibration_wizard_start_blocked_until_verified(
         worker.close()
         window._worker.close()
         window.close()
+
+
+def test_calibration_setup_explains_missing_diagnostics_and_loads_a_report(
+    qt_app: QApplication, tmp_path: Path
+) -> None:
+    store = ProjectStore.create(tmp_path / "project", created_at=datetime.now(UTC))
+    worker = SingleWorker()
+    wizard = CalibrationWizard(store, worker, revision=0)
+    report = tmp_path / "diagnostics.json"
+    try:
+        wizard._diagnostics_path.setText("   ")
+        wizard._advance()
+        assert wizard._stage == 0
+        assert wizard._status.text().startswith("Choose diagnostics.json.")
+
+        wizard._diagnostics_path.setText(str(tmp_path))
+        wizard._advance()
+        assert wizard._stage == 0
+        assert "Choose the diagnostics.json file" in wizard._status.text()
+
+        report.write_text("[]", encoding="utf-8")
+        wizard._diagnostics_path.setText(str(report))
+        wizard._advance()
+        assert wizard._stage == 0
+        assert (
+            "Expected a DatumTrace camera diagnostics report" in wizard._status.text()
+        )
+
+        report.write_text(
+            json.dumps(
+                {
+                    "mode": "uncalibrated_raw_full_frame",
+                    "device": "/dev/video0",
+                    "image_size": [640, 480],
+                    "camera_controls": {
+                        "focus": None,
+                        "focus_auto": False,
+                        "exposure": 40,
+                        "exposure_auto": False,
+                        "gain": 4,
+                        "white_balance": 4500,
+                        "white_balance_auto": False,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        wizard._advance()
+        assert wizard._stage == 0
+        assert "Confirm fixed operation" in wizard._status.text()
+        wizard._fixed_controls.setChecked(True)
+        automatic_report = json.loads(report.read_text(encoding="utf-8"))
+        automatic_report["camera_controls"]["focus_auto"] = True
+        original_report = report.read_bytes()
+        report.write_text(json.dumps(automatic_report), encoding="utf-8")
+        wizard._advance()
+        assert wizard._stage == 0
+        assert "Automatic controls are enabled (focus)" in wizard._status.text()
+        report.write_bytes(original_report)
+        wizard._advance()
+        assert wizard._stage == 1
+        assert wizard._camera.image_size == (640, 480)
+    finally:
+        wizard.close()
+        worker.close()
 
 
 def test_import_commits_source_and_clears_derived_project_assets(
