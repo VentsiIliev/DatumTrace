@@ -59,30 +59,44 @@ def _report(
         if isinstance(source, app.Failure):
             raise ContractError(source.diagnostics[0])
         source_settings = source.value.as_dict()
-    points = [point for ring in values["rings"] for point in ring["points_mm"]]
-    origin = review.dxf.origin_mm
-    translated = [(point[0] - origin[0], point[1] - origin[1]) for point in points]
-    geometry = {
-        "ring_count": len(values["rings"]),
-        "hole_count": len(values["rings"]) - 1,
-        "source_vertices": len(points),
-        "segments": len(points),
-        "entity_counts": {
-            "LINE": 0,
-            "ARC": 0,
-            "CIRCLE": 0,
-            "LWPOLYLINE": len(values["rings"]),
-        },
-        "max_deviation_mm": 0.0,
-        "rms_deviation_mm": 0.0,
-        "bounds_mm": [
-            min(point[0] for point in translated),
-            min(point[1] for point in translated),
-            max(point[0] for point in translated),
-            max(point[1] for point in translated),
-        ],
-        "fallback_ring_ids": [],
-    }
+    if review.geometry is None:
+        points = [point for ring in values["rings"] for point in ring["points_mm"]]
+        origin = review.dxf.origin_mm
+        translated = [(point[0] - origin[0], point[1] - origin[1]) for point in points]
+        geometry_values: JsonObject = {
+            "ring_count": len(values["rings"]),
+            "hole_count": len(values["rings"]) - 1,
+            "source_vertices": len(points),
+            "segments": len(points),
+            "entity_counts": {
+                "LINE": 0,
+                "ARC": 0,
+                "CIRCLE": 0,
+                "LWPOLYLINE": len(points),
+            },
+            "max_deviation_mm": 0.0,
+            "rms_deviation_mm": 0.0,
+            "bounds_mm": [
+                min(point[0] for point in translated),
+                min(point[1] for point in translated),
+                max(point[0] for point in translated),
+                max(point[1] for point in translated),
+            ],
+            "fallback_ring_ids": [],
+        }
+    else:
+        stats = review.geometry.stats
+        geometry_values = {
+            "ring_count": stats.ring_count,
+            "hole_count": stats.hole_count,
+            "source_vertices": stats.source_vertices,
+            "segments": stats.segments,
+            "entity_counts": dict(review.dxf.entity_counts),
+            "max_deviation_mm": stats.max_deviation_mm,
+            "rms_deviation_mm": stats.rms_deviation_mm,
+            "bounds_mm": list(stats.bounds_mm),
+            "fallback_ring_ids": list(stats.fallback_ring_ids),
+        }
     output = None
     if status == "success" and dxf_path is not None:
         output = {
@@ -109,7 +123,7 @@ def _report(
         "diagnostics": report_diagnostics,
         "timings_ms": {},
         "detection": None,
-        "geometry": geometry,
+        "geometry": geometry_values,
         "output": output,
         "measurements": [],
         "thickness_mm": None,

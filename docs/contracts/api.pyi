@@ -375,6 +375,7 @@ class BaselineReview:
     review_sha256: Digest
     overlay_png: bytes
     publication_blocks: tuple[Diagnostic, ...]
+    geometry: Geometry | None = None
 
 @dataclass(frozen=True, slots=True)
 class CalibrationResult:
@@ -596,6 +597,7 @@ def detect(
     cancel: CancelCheck | None = None,
 ) -> DetectionResult: ...
 def write_baseline_dxf(rings: WireDocument) -> Result[BaselineDxf]: ...
+def write_geometry_dxf(geometry: Geometry) -> Result[BaselineDxf]: ...
 def preview_baseline(
     rings: WireDocument,
     settings: ReconstructionSettings,

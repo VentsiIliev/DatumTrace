@@ -8,6 +8,7 @@ import numpy as np
 from test_detection import _verified_inputs
 
 from datumtrace import app
+from datumtrace.export.cad import write_geometry_dxf
 
 
 def _synthetic_rings(points: tuple[tuple[float, float], ...]) -> app.Rings:
@@ -76,3 +77,80 @@ def test_non_circular_oval_uses_diagnostic_polyline_fallback() -> None:
     assert isinstance(result, app.Ok)
     assert result.value.stats.fallback_ring_ids == (0,)
     assert any(item.code == "FIT_FALLBACK" for item in result.diagnostics)
+
+
+def test_geometry_dxf_reopens_in_entity_mode() -> None:
+    source = ((0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0))
+    rings = _synthetic_rings(source)
+    settings = replace(_settings(), polyline_mode="entities")
+    result = app.reconstruct(rings, settings)
+    assert isinstance(result, app.Ok)
+    dxf = write_geometry_dxf(result.value)
+    assert dxf.audit_ok
+    assert dxf.ring_count == 1
+    assert dxf.entity_counts[0] == ("LINE", 4)
+
+
+def test_geometry_dxf_reopens_in_bulge_mode() -> None:
+    source = ((0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0))
+    rings = _synthetic_rings(source)
+    result = app.reconstruct(rings, _settings())
+    assert isinstance(result, app.Ok)
+    dxf = write_geometry_dxf(result.value)
+    assert dxf.audit_ok
+    assert dxf.entity_counts[3] == ("LWPOLYLINE", 4)
+
+
+def test_full_circle_dxf_is_a_circle_in_both_modes() -> None:
+    angles = np.linspace(0.0, 2.0 * np.pi, 96, endpoint=False)
+    points = tuple((20.0 + 5.0 * np.cos(a), 30.0 + 5.0 * np.sin(a)) for a in angles)
+    rings = _synthetic_rings(points)
+    geometry = app.reconstruct(rings, _settings())
+    assert isinstance(geometry, app.Ok)
+    for mode in ("entities", "bulge"):
+        candidate = replace(
+            geometry.value, settings=replace(_settings(), polyline_mode=mode)
+        )
+        dxf = write_geometry_dxf(candidate)
+        assert dxf.entity_counts[2] == ("CIRCLE", 1)
+
+
+def test_major_arc_crossing_zero_round_trips_as_arc_and_bulge() -> None:
+    base = app.reconstruct(
+        _synthetic_rings(((0.0, 0.0), (2.0, 0.0), (2.0, 2.0))), _settings(enabled=False)
+    )
+    assert isinstance(base, app.Ok)
+    for start, sweep in ((5.5, -4.5), (1.0, 4.5)):
+        angles = np.linspace(start, start + sweep, 721)
+        source = tuple((float(np.cos(angle)), float(np.sin(angle))) for angle in angles)
+        arc = app.Arc((0.0, 0.0), 1.0, start, sweep)
+        arc_end = (float(np.cos(start + sweep)), float(np.sin(start + sweep)))
+        arc_start = (float(np.cos(start)), float(np.sin(start)))
+        line = app.Line(arc_end, arc_start)
+        measured = replace(
+            base.value.measured,
+            rings=(app.MetricRing(0, "outer", None, source),),
+        )
+        candidate = app.Candidate(
+            (0.0, 0.0), (app.CandidateRing(0, False, (arc, line)),)
+        )
+        stats = replace(
+            base.value.stats,
+            source_vertices=len(source),
+            segments=2,
+            bounds_mm=(-1.0, -1.0, 1.0, 1.0),
+        )
+        for mode in ("entities", "bulge"):
+            geometry = replace(
+                base.value,
+                measured=measured,
+                candidate=candidate,
+                settings=replace(_settings(), polyline_mode=mode),
+                stats=stats,
+            )
+            dxf = write_geometry_dxf(geometry)
+            if mode == "entities":
+                assert dxf.entity_counts[0] == ("LINE", 1)
+                assert dxf.entity_counts[1] == ("ARC", 1)
+            else:
+                assert dxf.entity_counts[3] == ("LWPOLYLINE", 2)

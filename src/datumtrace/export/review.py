@@ -10,7 +10,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
+from datumtrace.export.cad import _primitive_points, write_geometry_dxf
 from datumtrace.export.dxf import BaselineDxf, write_baseline_dxf
+from datumtrace.geometry.reconstruction import (
+    Geometry,
+    reconstruct,
+    rings_from_document,
+)
 from datumtrace.project.settings import ReconstructionSettings
 from datumtrace.project.wire import (
     Digest,
@@ -32,6 +38,7 @@ class BaselineReview:
     review_sha256: Digest
     overlay_png: bytes
     publication_blocks: tuple[Diagnostic, ...]
+    geometry: Geometry | None = None
 
 
 def _settings_projection(settings: ReconstructionSettings) -> JsonObject:
@@ -78,17 +85,26 @@ def _candidate(rings: WireDocument, dxf: BaselineDxf) -> WireDocument:
     )
 
 
-def _review_overlay(rings: WireDocument, candidate: WireDocument) -> bytes:
+def _review_overlay(
+    rings: WireDocument, candidate: WireDocument, geometry: Geometry | None = None
+) -> bytes:
     measured = [
         np.asarray(ring["points_mm"], dtype=np.float64)
         for ring in rings.as_dict()["rings"]
     ]
     candidate_values = candidate.as_dict()
     origin = np.asarray(candidate_values["origin_plane_mm"], dtype=np.float64)
-    proposed = [
-        np.asarray(ring["primitives"][0]["vertices_mm"], dtype=np.float64) + origin
-        for ring in candidate_values["rings"]
-    ]
+    if geometry is None:
+        proposed = [
+            np.asarray(ring["primitives"][0]["vertices_mm"], dtype=np.float64) + origin
+            for ring in candidate_values["rings"]
+        ]
+    else:
+        proposed = [
+            np.concatenate([_primitive_points(item)[:-1] for item in ring.primitives])
+            + origin
+            for ring in geometry.candidate.rings
+        ]
     all_points = np.concatenate(measured + proposed)
     low = np.min(all_points, axis=0)
     high = np.max(all_points, axis=0)
@@ -135,16 +151,16 @@ def preview_baseline(
         raise ContractError(
             diagnostic("INVALID_SCHEMA", "project", "Expected canonical rings.")
         )
+    geometry = None
     if settings.fit_enabled:
-        raise ContractError(
-            diagnostic(
-                "FIT_DEVIATION",
-                "geometry",
-                "The M3 baseline review requires fit-disabled settings; fitting is provided by M4.",
-            )
-        )
-    dxf = write_baseline_dxf(rings, origin_mode=settings.origin_mode)
-    candidate = _candidate(rings, dxf)
+        geometry = reconstruct(rings_from_document(rings), settings)
+        dxf = write_geometry_dxf(geometry)
+        candidate = geometry.candidate.to_document()
+        reconstruction_id = geometry.reconstruction_id
+    else:
+        dxf = write_baseline_dxf(rings, origin_mode=settings.origin_mode)
+        candidate = _candidate(rings, dxf)
+        reconstruction_id = _RECONSTRUCTION_ID
     values = rings.as_dict()
     hole_count = len(values["rings"]) - 1
     blocks: list[Diagnostic] = []
@@ -160,7 +176,7 @@ def preview_baseline(
             "schema": 1,
             "rings_sha256": rings.digest,
             "candidate_sha256": candidate.digest,
-            "reconstruction_id": _RECONSTRUCTION_ID,
+            "reconstruction_id": reconstruction_id,
             "settings": _settings_projection(settings),
             "expected_holes": expected_holes,
         },
@@ -170,8 +186,9 @@ def preview_baseline(
         candidate=candidate,
         subject=subject,
         review_sha256=canonical_digest(subject.as_dict()),
-        overlay_png=_review_overlay(rings, candidate),
+        overlay_png=_review_overlay(rings, candidate, geometry),
         publication_blocks=tuple(blocks),
+        geometry=geometry,
     )
 
 

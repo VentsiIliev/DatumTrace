@@ -119,6 +119,67 @@ def test_export_requires_matching_review_and_publishes_paired_report(
     assert not mismatch_path.exists()
 
 
+def test_fitted_entity_export_is_review_bound_and_reopened(
+    tmp_path, monkeypatch
+) -> None:
+    settings_path = tmp_path / "fit-settings.json"
+    settings_path.write_text(
+        json.dumps({"schema": 1, "fit_enabled": True, "polyline_mode": "entities"}),
+        encoding="utf-8",
+    )
+    preview_path = tmp_path / "fit-preview.json"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(settings_path),
+            "--allow-unverified",
+            "--expected-holes",
+            "0",
+            "--preview-only",
+            "--report",
+            str(preview_path),
+        ],
+    )
+    cli.main()
+    preview = app.load_contract(app.Slot.REPORT, preview_path)
+    assert isinstance(preview, app.Ok)
+    preview_values = preview.value.as_dict()
+    assert (
+        preview_values["review_subject"]["reconstruction_id"] == "datumtrace-cad-fit-v1"
+    )
+    assert preview_values["geometry"]["entity_counts"]["LINE"] == 4
+
+    dxf_path = tmp_path / "fitted.dxf"
+    report_path = tmp_path / "fitted-report.json"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(settings_path),
+            "--allow-unverified",
+            "--expected-holes",
+            "0",
+            "--reviewed",
+            preview_values["review_sha256"],
+            "--report",
+            str(report_path),
+            "-o",
+            str(dxf_path),
+        ],
+    )
+    cli.main()
+    reopened = ezdxf.readfile(dxf_path)
+    assert len(reopened.modelspace().query("LINE")) == 4
+    assert len(reopened.modelspace().query("ARC CIRCLE LWPOLYLINE")) == 0
+
+
 def test_changed_settings_invalidate_review_digest(tmp_path, monkeypatch) -> None:
     review_sha256, _ = _preview(tmp_path, monkeypatch)
     changed_settings = tmp_path / "changed-settings.json"

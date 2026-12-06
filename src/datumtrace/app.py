@@ -35,6 +35,8 @@ from datumtrace.diagnostics import (
     exit_code,
     order_diagnostics,
 )
+from datumtrace.export.cad import validate_geometry_dxf
+from datumtrace.export.cad import write_geometry_dxf as _write_geometry_dxf
 from datumtrace.export.dxf import (
     BaselineDxf,
 )
@@ -196,6 +198,7 @@ __all__ = [
     "strict_json",
     "verify_reference",
     "write_baseline_dxf",
+    "write_geometry_dxf",
 ]
 
 
@@ -293,6 +296,11 @@ def write_baseline_dxf(document: WireDocument) -> Result[BaselineDxf]:
     return contract_result(lambda: _write_baseline_dxf(document))
 
 
+def write_geometry_dxf(geometry: Geometry) -> Result[BaselineDxf]:
+    """Serialize and independently re-read a reconstructed CAD candidate."""
+    return contract_result(lambda: _write_geometry_dxf(geometry))
+
+
 def preview_baseline(
     document: WireDocument,
     settings: ReconstructionSettings,
@@ -356,10 +364,20 @@ def publish_baseline(
         return (diagnostic("REVIEW_MISMATCH", "app"),)
     if raw_digest(review.dxf.data) != review.dxf.sha256:
         return (diagnostic("ARTIFACT_MISMATCH", "export"),)
-    try:
-        _validate_baseline_dxf(rings, review.dxf.data, review.dxf.origin_mm)
-    except ContractError as error:
-        return (error.detail,)
+    if review.geometry is None:
+        try:
+            _validate_baseline_dxf(rings, review.dxf.data, review.dxf.origin_mm)
+        except ContractError as error:
+            return (error.detail,)
+    else:
+        if current.geometry is None:
+            return (diagnostic("REVIEW_MISMATCH", "app"),)
+        try:
+            entity_counts = validate_geometry_dxf(review.dxf.data, current.geometry)
+        except ContractError as error:
+            return (error.detail,)
+        if entity_counts != review.dxf.entity_counts:
+            return (diagnostic("ARTIFACT_MISMATCH", "export"),)
     blocking = tuple(
         item for item in review.publication_blocks if item.severity == "error"
     )
