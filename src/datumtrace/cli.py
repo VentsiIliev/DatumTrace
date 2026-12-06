@@ -339,6 +339,35 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
         "--overlay", type=Path, help="optional full-size diagnostic overlay PNG"
     )
     detect.add_argument("--report", type=Path, help="optional detection report JSON")
+    export = commands.add_parser(
+        "export", help="review and export an archived rings document to DXF"
+    )
+    export.add_argument("rings", type=Path, help="canonical rings.json input")
+    export.add_argument("--settings", type=Path, help="versioned settings JSON")
+    fit = export.add_mutually_exclusive_group()
+    fit.add_argument("--fit", dest="fit_enabled", action="store_true")
+    fit.add_argument("--no-fit", dest="fit_enabled", action="store_false")
+    export.set_defaults(fit_enabled=None)
+    export.add_argument(
+        "--expected-holes", type=_nonnegative_int, help="expected hole count"
+    )
+    export.add_argument(
+        "--allow-unverified",
+        action="store_true",
+        help="explicitly permit export from independent synthetic/unverified rings",
+    )
+    export.add_argument(
+        "--preview-only", action="store_true", help="write a review report only"
+    )
+    export.add_argument(
+        "--review-overlay", type=Path, help="optional review overlay PNG"
+    )
+    export.add_argument("--report", type=Path, help="review or export report JSON")
+    export.add_argument("--reviewed", help="acknowledge the exact review SHA-256")
+    export.add_argument("-o", "--out", type=Path, help="new DXF output path")
+    export.add_argument(
+        "--overwrite", action="store_true", help="atomically replace existing outputs"
+    )
     args = parser.parse_args()
     if args.command == "detect":
         from datumtrace.detection_cli import run_detect
@@ -348,6 +377,12 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
                 "dark_on_light" if args.polarity == "dark" else "light_on_dark"
             )
         status = write_diagnostics(run_detect(args), sys.stderr)
+        if status:
+            raise SystemExit(status)
+    if args.command == "export":
+        from datumtrace.export_cli import run_export
+
+        status = write_diagnostics(run_export(args), sys.stderr)
         if status:
             raise SystemExit(status)
     if args.command in ("calibrate", "verify"):

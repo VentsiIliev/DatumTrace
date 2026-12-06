@@ -172,3 +172,24 @@ to the origin once. It then audits and independently re-opens the in-memory
 DXF, checking layers, entity inventory, closure and all original vertices
 within 0.001 mm. This operation preserves every measured point and returns
 bytes; it does not fit, simplify, or publish a file.
+
+## Offline review-bound export
+
+`datumtrace export RINGS` reads canonical rings without a camera or calibration
+profile. The current baseline path requires fit-disabled settings and binds a
+review digest to the rings and candidate hashes, reconstruction ID, settings
+and expected hole count. Preview writes a report and optional overlay without
+writing DXF. Publication requires the exact digest from that preview. Synthetic
+or unverified rings also require `--allow-unverified` and a report. A verified
+DXF is committed before its optional report; an independent report is committed
+first and identifies the prospective DXF hash.
+
+```bash
+datumtrace export synthetic_rings.json --settings settings_input.json \
+  --allow-unverified --expected-holes 0 --preview-only \
+  --report preview.json --review-overlay review.png
+
+datumtrace export synthetic_rings.json --settings settings_input.json \
+  --allow-unverified --expected-holes 0 --reviewed REVIEW_SHA256 \
+  --report export.json -o part.dxf
+```

@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 from io import StringIO
-from typing import cast
+from typing import Literal, cast
 
 import ezdxf
 from ezdxf.document import Drawing
 from ezdxf.entities import LWPolyline
+from shapely.geometry import Polygon  # type: ignore[import-untyped]
 
 from datumtrace.diagnostics import ContractError, diagnostic
 from datumtrace.project.semantics import validate_relationships
@@ -60,48 +61,14 @@ def _reopen(data: bytes) -> Drawing:
         raise _failure("The serialized DXF could not be reopened.") from error
 
 
-def write_baseline_dxf(document: WireDocument) -> BaselineDxf:
-    """Write canonical rings as closed polylines, then audit and re-read them.
-
-    This M3-1 baseline preserves every measured vertex. It applies the specified
-    measured outer lower-left origin once and does not fit, simplify, or publish
-    geometry.
-    """
+def validate_baseline_dxf(
+    document: WireDocument,
+    data: bytes,
+    origin: tuple[float, float],
+) -> None:
+    """Audit and verify a re-read against every point in canonical rings."""
     values = _check_document(document)
     rings = cast(list[JsonObject], values["rings"])
-    outer = cast(list[list[float]], rings[0]["points_mm"])
-    origin = (
-        min(point[0] for point in outer),
-        min(point[1] for point in outer),
-    )
-    all_points = [
-        point for ring in rings for point in cast(list[list[float]], ring["points_mm"])
-    ]
-    bounds = (
-        min(point[0] for point in all_points),
-        min(point[1] for point in all_points),
-        max(point[0] for point in all_points),
-        max(point[1] for point in all_points),
-    )
-
-    drawing = ezdxf.new("R2010")
-    drawing.units = 4
-    drawing.layers.new("OUTER")
-    drawing.layers.new("HOLES")
-    modelspace = drawing.modelspace()
-    for index, ring in enumerate(rings):
-        points = cast(list[list[float]], ring["points_mm"])
-        vertices = [
-            (point[0] - origin[0], point[1] - origin[1], 0.0) for point in points
-        ]
-        modelspace.add_lwpolyline(
-            vertices,
-            format="xyb",
-            close=True,
-            dxfattribs={"layer": "OUTER" if index == 0 else "HOLES"},
-        )
-
-    data = _serialize_drawing(drawing)
     reopened = _reopen(data)
     audit = reopened.audit()
     if audit.has_errors:
@@ -134,6 +101,64 @@ def write_baseline_dxf(document: WireDocument) -> BaselineDxf:
             or any(vertex[2] != 0.0 for vertex in actual)
         ):
             raise _failure("The re-read DXF differs from the canonical rings.")
+
+
+def write_baseline_dxf(
+    document: WireDocument,
+    *,
+    origin_mode: Literal["lower_left", "centroid"] = "lower_left",
+) -> BaselineDxf:
+    """Write canonical rings as closed polylines, then audit and re-read them.
+
+    This M3-1 baseline preserves every measured vertex. It applies the specified
+    measured outer lower-left origin once and does not fit, simplify, or publish
+    geometry.
+    """
+    values = _check_document(document)
+    rings = cast(list[JsonObject], values["rings"])
+    outer = cast(list[list[float]], rings[0]["points_mm"])
+    if origin_mode == "lower_left":
+        origin = (
+            min(point[0] for point in outer),
+            min(point[1] for point in outer),
+        )
+    elif origin_mode == "centroid":
+        boundaries = [cast(list[list[float]], ring["points_mm"]) for ring in rings]
+        centroid = Polygon(boundaries[0], boundaries[1:]).centroid
+        origin = (float(centroid.x), float(centroid.y))
+    else:
+        raise ContractError(
+            diagnostic("INVALID_SCHEMA", "project", "Unknown DXF origin mode.")
+        )
+    all_points = [
+        point for ring in rings for point in cast(list[list[float]], ring["points_mm"])
+    ]
+    bounds = (
+        min(point[0] for point in all_points),
+        min(point[1] for point in all_points),
+        max(point[0] for point in all_points),
+        max(point[1] for point in all_points),
+    )
+
+    drawing = ezdxf.new("R2010")
+    drawing.units = 4
+    drawing.layers.new("OUTER")
+    drawing.layers.new("HOLES")
+    modelspace = drawing.modelspace()
+    for index, ring in enumerate(rings):
+        points = cast(list[list[float]], ring["points_mm"])
+        vertices = [
+            (point[0] - origin[0], point[1] - origin[1], 0.0) for point in points
+        ]
+        modelspace.add_lwpolyline(
+            vertices,
+            format="xyb",
+            close=True,
+            dxfattribs={"layer": "OUTER" if index == 0 else "HOLES"},
+        )
+
+    data = _serialize_drawing(drawing)
+    validate_baseline_dxf(document, data, origin)
 
     return BaselineDxf(
         data=data,

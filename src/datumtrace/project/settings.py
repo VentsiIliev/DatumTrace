@@ -46,6 +46,18 @@ class ResolvedSettings:
     flat_field_path: Path | None
 
 
+@dataclass(frozen=True, slots=True)
+class ReconstructionSettings:
+    fit_enabled: bool
+    tolerance_mm: float
+    corner_angle_deg: float
+    origin_mode: Literal["lower_left", "centroid"]
+    target: Literal["cad", "cam"]
+    polyline_mode: Literal["bulge", "entities"]
+    regularize: Literal[0, 1]
+    splines: Literal["off"]
+
+
 _DEFAULTS = {
     "schema": 1,
     "threshold": "auto",

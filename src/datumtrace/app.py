@@ -35,8 +35,20 @@ from datumtrace.diagnostics import (
     exit_code,
     order_diagnostics,
 )
-from datumtrace.export.dxf import BaselineDxf
+from datumtrace.export.dxf import (
+    BaselineDxf,
+)
+from datumtrace.export.dxf import (
+    validate_baseline_dxf as _validate_baseline_dxf,
+)
 from datumtrace.export.dxf import write_baseline_dxf as _write_baseline_dxf
+from datumtrace.export.publication import atomic_publish
+from datumtrace.export.review import (
+    BaselineReview,
+)
+from datumtrace.export.review import (
+    preview_baseline as _preview_baseline,
+)
 from datumtrace.geometry.homography import Points
 from datumtrace.geometry.model import WorkArea
 from datumtrace.geometry.rings import MetricRing, canonical_metric_rings
@@ -52,6 +64,7 @@ from datumtrace.project.evidence import (
 from datumtrace.project.semantics import validate_relationships
 from datumtrace.project.settings import (
     CliOverrides,
+    ReconstructionSettings,
     ResolvedSettings,
     load_project_settings,
     resolve_cli_settings,
@@ -61,8 +74,10 @@ from datumtrace.project.wire import (
     JsonObject,
     Slot,
     WireDocument,
+    canonical_digest,
     decode_document,
     encode_document,
+    raw_digest,
     read_document,
     strict_json,
 )
@@ -86,6 +101,7 @@ from datumtrace.vision.roi import (
 
 __all__ = [
     "BaselineDxf",
+    "BaselineReview",
     "Board",
     "CalibrationResult",
     "Camera",
@@ -112,6 +128,7 @@ __all__ = [
     "PlaneSetup",
     "Provenance",
     "RawPreviewStats",
+    "ReconstructionSettings",
     "Reference",
     "ResolvedSettings",
     "Result",
@@ -144,6 +161,8 @@ __all__ = [
     "load_contract",
     "load_project_settings",
     "order_diagnostics",
+    "preview_baseline",
+    "publish_baseline",
     "rasterize_work_area",
     "raw_preview_stats",
     "read_frame",
@@ -229,6 +248,137 @@ def canonicalize_metric_rings(
 def write_baseline_dxf(document: WireDocument) -> Result[BaselineDxf]:
     """Encode canonical rings as baseline DXF and verify the re-read result."""
     return contract_result(lambda: _write_baseline_dxf(document))
+
+
+def preview_baseline(
+    document: WireDocument,
+    settings: ReconstructionSettings,
+    *,
+    expected_holes: int | None,
+    allow_unverified: bool,
+    report_requested: bool,
+) -> Result[BaselineReview]:
+    """Prepare the baseline export candidate and exact review digest."""
+    return contract_result(
+        lambda: _preview_baseline(
+            document,
+            settings,
+            expected_holes=expected_holes,
+            allow_unverified=allow_unverified,
+            report_requested=report_requested,
+        )
+    )
+
+
+def publish_baseline(
+    rings: WireDocument,
+    review: BaselineReview,
+    *,
+    settings: ReconstructionSettings,
+    expected_holes: int | None,
+    out_path: Path,
+    report_path: Path | None,
+    report_data: bytes | None,
+    reviewed_sha256: Digest | None,
+    overwrite: bool,
+    allow_unverified: bool,
+) -> tuple[Diagnostic, ...]:
+    """Publish a reviewed baseline DXF with provenance-aware report ordering."""
+    try:
+        current = _preview_baseline(
+            rings,
+            settings,
+            expected_holes=expected_holes,
+            allow_unverified=allow_unverified,
+            report_requested=report_path is not None,
+        )
+    except ContractError as error:
+        return (error.detail,)
+    subject = review.subject.as_dict()
+    if (
+        current.review_sha256 != review.review_sha256
+        or current.subject.data != review.subject.data
+        or current.candidate.data != review.candidate.data
+        or current.dxf.origin_mm != review.dxf.origin_mm
+        or current.dxf.bounds_mm != review.dxf.bounds_mm
+        or current.dxf.ring_count != review.dxf.ring_count
+        or current.dxf.entity_counts != review.dxf.entity_counts
+        or not review.dxf.audit_ok
+        or rings.slot is not Slot.RINGS
+        or review.candidate.slot is not Slot.CANDIDATE
+        or subject["rings_sha256"] != rings.digest
+        or subject["candidate_sha256"] != review.candidate.digest
+        or review.review_sha256 != canonical_digest(subject)
+    ):
+        return (diagnostic("REVIEW_MISMATCH", "app"),)
+    if raw_digest(review.dxf.data) != review.dxf.sha256:
+        return (diagnostic("ARTIFACT_MISMATCH", "export"),)
+    try:
+        _validate_baseline_dxf(rings, review.dxf.data, review.dxf.origin_mm)
+    except ContractError as error:
+        return (error.detail,)
+    blocking = tuple(
+        item for item in review.publication_blocks if item.severity == "error"
+    )
+    if blocking:
+        return blocking
+    if reviewed_sha256 is None:
+        return (diagnostic("REVIEW_REQUIRED", "app"),)
+    if reviewed_sha256 != review.review_sha256:
+        return (diagnostic("REVIEW_MISMATCH", "app"),)
+
+    independent = rings.as_dict()["inputs"]["kind"] != "verified_capture"
+    if independent and (
+        not allow_unverified or report_path is None or report_data is None
+    ):
+        return (diagnostic("UNVERIFIED_EXPORT", "app"),)
+    if (report_path is None) != (report_data is None):
+        return (diagnostic("INVALID_ARGUMENT", "app"),)
+    if report_data is not None:
+        try:
+            report_document = decode_document(Slot.REPORT, report_data)
+            validate_relationships(report_document)
+        except ContractError as error:
+            return (error.detail,)
+        report_values = report_document.as_dict()
+        output = report_values["output"]
+        if (
+            report_values["status"] != "success"
+            or report_values["rings_sha256"] != rings.digest
+            or report_values["review_sha256"] != review.review_sha256
+            or output is None
+            or output["dxf_sha256"] != review.dxf.sha256
+        ):
+            return (diagnostic("ARTIFACT_MISMATCH", "export"),)
+    if report_path is not None and report_path.resolve() == out_path.resolve():
+        return (diagnostic("INVALID_PATH", "export"),)
+
+    if independent:
+        assert report_path is not None and report_data is not None
+        report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
+        if report_error is not None:
+            return (report_error,)
+        dxf_error = atomic_publish(out_path, review.dxf.data, overwrite=overwrite)
+        if dxf_error is not None:
+            if dxf_error.code == "COMMIT_DURABILITY_UNKNOWN":
+                return (dxf_error,)
+            return (diagnostic("UNPAIRED_REPORT", "export", artifact=str(report_path)),)
+        return ()
+
+    dxf_error = atomic_publish(out_path, review.dxf.data, overwrite=overwrite)
+    if dxf_error is not None:
+        return (dxf_error,)
+    if report_path is not None and report_data is not None:
+        report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
+        if report_error is not None:
+            if report_error.code == "COMMIT_DURABILITY_UNKNOWN":
+                return (report_error,)
+            return (
+                diagnostic(
+                    "DXF_PUBLISHED_REPORT_FAILED", "export", artifact=str(out_path)
+                ),
+            )
+    return ()
 
 
 def load_contract(slot: Slot, path: Path) -> Result[WireDocument]:

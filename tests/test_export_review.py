@@ -1,0 +1,212 @@
+"""Offline review binding and no-replace DXF/report publication checks."""
+
+from __future__ import annotations
+
+import json
+from hashlib import sha256
+from pathlib import Path
+
+import ezdxf
+import pytest
+
+from datumtrace import app, cli
+
+FIXTURES = Path(__file__).resolve().parents[1] / "docs" / "contracts" / "fixtures"
+RINGS = FIXTURES / "synthetic_rings.json"
+SETTINGS = FIXTURES / "settings_input.json"
+
+
+def _preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Path]:
+    report = tmp_path / "preview.json"
+    overlay = tmp_path / "review.png"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(SETTINGS),
+            "--allow-unverified",
+            "--expected-holes",
+            "0",
+            "--preview-only",
+            "--report",
+            str(report),
+            "--review-overlay",
+            str(overlay),
+        ],
+    )
+    cli.main()
+    result = app.load_contract(app.Slot.REPORT, report)
+    assert isinstance(result, app.Ok)
+    values = result.value.as_dict()
+    assert values["status"] == "preview"
+    assert values["output"] is None
+    assert overlay.is_file()
+    return values["review_sha256"], overlay
+
+
+def test_offline_preview_binds_review_to_candidate_and_settings(
+    tmp_path, monkeypatch
+) -> None:
+    review_sha256, _ = _preview(tmp_path, monkeypatch)
+    assert len(review_sha256) == 64
+
+
+def test_export_requires_matching_review_and_publishes_paired_report(
+    tmp_path, monkeypatch
+) -> None:
+    review_sha256, _ = _preview(tmp_path, monkeypatch)
+    dxf_path = tmp_path / "part.dxf"
+    report_path = tmp_path / "export.json"
+    argv = [
+        "datumtrace",
+        "export",
+        str(RINGS),
+        "--settings",
+        str(SETTINGS),
+        "--allow-unverified",
+        "--expected-holes",
+        "0",
+        "--reviewed",
+        review_sha256,
+        "--report",
+        str(report_path),
+        "-o",
+        str(dxf_path),
+    ]
+    monkeypatch.setattr("sys.argv", argv)
+    cli.main()
+    report = app.load_contract(app.Slot.REPORT, report_path)
+    assert isinstance(report, app.Ok)
+    report_values = report.value.as_dict()
+    assert report_values["status"] == "success"
+    assert report_values["review_sha256"] == review_sha256
+    assert (
+        report_values["output"]["dxf_sha256"]
+        == sha256(dxf_path.read_bytes()).hexdigest()
+    )
+    reopened = ezdxf.readfile(dxf_path)
+    assert reopened.dxfversion == "AC1024"
+    assert reopened.units == 4
+    assert len(reopened.modelspace().query("LWPOLYLINE")) == 1
+
+    mismatch_path = tmp_path / "mismatch.dxf"
+    mismatch_report = tmp_path / "mismatch.json"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(SETTINGS),
+            "--allow-unverified",
+            "--expected-holes",
+            "0",
+            "--reviewed",
+            "0" * 64,
+            "--report",
+            str(mismatch_report),
+            "-o",
+            str(mismatch_path),
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 4
+    assert not mismatch_path.exists()
+
+
+def test_changed_settings_invalidate_review_digest(tmp_path, monkeypatch) -> None:
+    review_sha256, _ = _preview(tmp_path, monkeypatch)
+    changed_settings = tmp_path / "changed-settings.json"
+    changed_settings.write_text(
+        json.dumps({"schema": 1, "fit_enabled": False, "tolerance_mm": 0.15}),
+        encoding="utf-8",
+    )
+    destination = tmp_path / "changed-settings.dxf"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(changed_settings),
+            "--allow-unverified",
+            "--expected-holes",
+            "0",
+            "--reviewed",
+            review_sha256,
+            "--report",
+            str(tmp_path / "changed-settings-report.json"),
+            "-o",
+            str(destination),
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 4
+    assert not destination.exists()
+
+
+def test_independent_export_requires_explicit_opt_in_and_report(
+    tmp_path, monkeypatch
+) -> None:
+    review_sha256, _ = _preview(tmp_path, monkeypatch)
+    destination = tmp_path / "blocked.dxf"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(SETTINGS),
+            "--reviewed",
+            review_sha256,
+            "-o",
+            str(destination),
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 4
+    assert not destination.exists()
+
+
+def test_independent_report_is_marked_unpaired_when_dxf_cannot_commit(
+    tmp_path, monkeypatch
+) -> None:
+    review_sha256, _ = _preview(tmp_path, monkeypatch)
+    dxf_path = tmp_path / "exists.dxf"
+    dxf_path.write_bytes(b"prior artifact")
+    report_path = tmp_path / "prospective.json"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "datumtrace",
+            "export",
+            str(RINGS),
+            "--settings",
+            str(SETTINGS),
+            "--allow-unverified",
+            "--expected-holes",
+            "0",
+            "--reviewed",
+            review_sha256,
+            "--report",
+            str(report_path),
+            "-o",
+            str(dxf_path),
+        ],
+    )
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 5
+    report = app.load_contract(app.Slot.REPORT, report_path)
+    assert isinstance(report, app.Ok)
+    assert report.value.as_dict()["output"]["dxf_sha256"]
+    assert dxf_path.read_bytes() == b"prior artifact"

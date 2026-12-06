@@ -368,6 +368,15 @@ class BaselineDxf:
     audit_ok: bool
 
 @dataclass(frozen=True, slots=True)
+class BaselineReview:
+    dxf: BaselineDxf
+    candidate: WireDocument
+    subject: WireDocument
+    review_sha256: Digest
+    overlay_png: bytes
+    publication_blocks: tuple[Diagnostic, ...]
+
+@dataclass(frozen=True, slots=True)
 class CalibrationResult:
     status: Literal["success", "failed"]
     profile: CalibrationProfile | None
@@ -587,6 +596,27 @@ def detect(
     cancel: CancelCheck | None = None,
 ) -> DetectionResult: ...
 def write_baseline_dxf(rings: WireDocument) -> Result[BaselineDxf]: ...
+def preview_baseline(
+    rings: WireDocument,
+    settings: ReconstructionSettings,
+    *,
+    expected_holes: int | None,
+    allow_unverified: bool,
+    report_requested: bool,
+) -> Result[BaselineReview]: ...
+def publish_baseline(
+    rings: WireDocument,
+    review: BaselineReview,
+    *,
+    settings: ReconstructionSettings,
+    expected_holes: int | None,
+    out_path: Path,
+    report_path: Path | None,
+    report_data: bytes | None,
+    reviewed_sha256: Digest | None,
+    overwrite: bool,
+    allow_unverified: bool,
+) -> tuple[Diagnostic, ...]: ...
 def reconstruct(
     rings: Rings,
     settings: ReconstructionSettings,

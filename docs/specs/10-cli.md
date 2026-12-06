@@ -12,6 +12,7 @@ Revision 1.3
 | `datumtrace calibrate plane --image FILE --profile PROFILE --pose-id ID` | Add or replace the plane stage atomically. Invalidate previous verification. |
 | `datumtrace verify --image FILE --reference REF --profile PROFILE --session-id ID` | Verify the declared reference feature. Write the evidence atomically for either pass or quality failure. |
 | `datumtrace detect IMAGE --profile PROFILE -o RINGS` | Write canonical rings on success and optionally `--overlay PNG` and `--report JSON`. |
+| `datumtrace export RINGS` | Create a review-bound offline baseline DXF from fit-disabled canonical rings. Preview with `--preview-only --report JSON`; publish with the matching `--reviewed SHA256`. |
 | `datumtrace run IMAGE --profile PROFILE` | Chain detection and export. Requires topology review. Optional overlay and report. |
 | `datumtrace export RINGS` | Reconstruct independently. Requires topology review. Accepts no image, calibration or ROI flags. |
 | `datumtrace accuracy --runs DIR --reference CSV --protocol FILE -o RESULTS` | Join explicitly identified observations, report missing, duplicate and failed runs, and compute the gate result. |
