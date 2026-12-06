@@ -94,6 +94,7 @@ from datumtrace.project.wire import (
     JsonObject,
     Slot,
     WireDocument,
+    canonical_bytes,
     canonical_digest,
     decode_document,
     encode_document,
@@ -101,6 +102,7 @@ from datumtrace.project.wire import (
     read_document,
     strict_json,
 )
+from datumtrace.report.accuracy import evaluate_accuracy
 from datumtrace.vision.detection import (
     DetectionResult,
     DetectionSettings,
@@ -205,6 +207,7 @@ __all__ = [
     "order_diagnostics",
     "preview_baseline",
     "protect_export_paths",
+    "publish_accuracy",
     "publish_baseline",
     "rasterize_work_area",
     "raw_preview_stats",
@@ -233,6 +236,18 @@ def contract_result(operation: Callable[[], T]) -> Result[T]:
             "Unexpected contract adapter failure", exc_info=True
         )
         return Failure((diagnostic("INTERNAL_ERROR", "app"),))
+
+
+def publish_accuracy(
+    runs: Path, reference: Path, protocol: Path, destination: Path
+) -> tuple[Diagnostic, ...]:
+    """Write the full qualification comparison to a new result path."""
+    result = contract_result(lambda: evaluate_accuracy(runs, reference, protocol))
+    if isinstance(result, Failure):
+        return result.diagnostics
+    report, details = result.value
+    output_error = atomic_publish(destination, canonical_bytes(report), overwrite=False)
+    return details if output_error is None else (*details, output_error)
 
 
 def analyze_pixels(

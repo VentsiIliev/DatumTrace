@@ -760,3 +760,6 @@ def export_dxf(
     guard: CommitGuard | None = None,
     cancel: CancelCheck | None = None,
 ) -> ExportResult: ...
+def publish_accuracy(
+    runs: Path, reference: Path, protocol: Path, destination: Path
+) -> tuple[Diagnostic, ...]: ...

@@ -31,3 +31,39 @@ For valid eligible measured-ring observations compute signed error `measured-ref
 ## 4. Executable synthetic qualification case
 
 The reference runner creates the 90-row synthetic capture roster in memory. It deliberately encodes known width errors of −0.05 to +0.04 mm on the two eligible parts and a larger, segregated stress error. Tests assert 60 eligible observations, known MAE and maximum values, and missing, duplicate, wrong-hash, failed-session and topology-failure cases. Another test fits a known rotated landmark set and rejects a reflected or swapped mapping. These are deterministic oracles for the future harness. The real dataset must contain source photos and independently measured references before the owner can approve G2.
+
+## 5. Running the offline comparison
+
+Use the qualification harness functions `register_datums` and `measure_features`
+from `datumtrace.report.features`. Supply labels and coordinates in the declared
+part frame and the corresponding labeled observations in the plane frame. Use
+`measured_boundaries` from `datumtrace.report.geometry` on canonical rings. For
+DXF, use `reopened_boundaries` with the published digest, the recorded CAD origin
+in plane millimetres and reviewed groups of DXF entity handles. Review the
+feature-to-boundary mapping separately for each source and archive those mappings,
+landmark residuals, fit residuals, and the bound image and rings hashes alongside
+the per-run reports. For slot features use the feature ID as the mapping key.
+For round holes use their declared hole IDs and specify the required hole IDs on
+diameter and spacing features.
+
+Write the resulting values as P0 `measurements` records in the per-run reports,
+with the reviewed outer/hole inventory in `geometry.ring_count` and
+`geometry.hole_count`. When measured and reopened inventories differ, use
+separate reports. On measurement failure retain the named records with their
+blocked status and diagnostic. Archive each reopened DXF beside its report,
+using the filename from `output.path`. The comparison verifies the DXF bytes
+against `output.dxf_sha256`.
+
+```bash
+datumtrace accuracy --runs evidence/runs --reference evidence/reference.csv \
+  --protocol evidence/protocol.json -o accuracy-results.json
+```
+
+The command searches recursively for `report.json` and `*.report.json`. It
+writes a new results file with original submitted rows, expected observations
+even when missing, reference readings and spreads, and topology by capture and
+source. It groups error and repeatability statistics by source and eligibility.
+A DXF comparison may be absent and is marked as such. A1 and A2 are computed
+from eligible measured-ring evidence. Diagnostic outcomes can still produce a
+results file. Owner review of the actual rig, photos, and independently measured
+references is required for G2.

@@ -370,7 +370,32 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
     export.add_argument(
         "--overwrite", action="store_true", help="atomically replace existing outputs"
     )
+    accuracy = commands.add_parser(
+        "accuracy",
+        help="compare archived qualification observations with independent references",
+    )
+    accuracy.add_argument(
+        "--runs", required=True, type=Path, help="directory of per-run reports"
+    )
+    accuracy.add_argument(
+        "--reference", required=True, type=Path, help="independent readings CSV"
+    )
+    accuracy.add_argument(
+        "--protocol", required=True, type=Path, help="finalized protocol JSON"
+    )
+    accuracy.add_argument(
+        "-o", "--out", required=True, type=Path, help="new results JSON"
+    )
     args = parser.parse_args()
+    if args.command == "accuracy":
+        from datumtrace.app import publish_accuracy
+
+        status = write_diagnostics(
+            publish_accuracy(args.runs, args.reference, args.protocol, args.out),
+            sys.stderr,
+        )
+        if status:
+            raise SystemExit(status)
     if args.command == "gui":
         try:
             from datumtrace.ui.desktop import run_desktop

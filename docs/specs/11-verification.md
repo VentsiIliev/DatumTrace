@@ -76,7 +76,7 @@ CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/
 | M1a/M1b, T1/T2/T41–T43 | [Known projected camera views and board conventions](../reference/test_calibration_reference.py). Physical G1 still requires the actual rig and reference. |
 | M2r–M2b, T20/T29–T40 | [Synthetic image and numerical pixel cases](../reference/test_vision_reference.py). Full detector integration, timing and physical accuracy remain stage checks. |
 | M3/M4, T5–T8/T15–T18/T28/T45–T46 | [DXF interchange and finite arc examples](../reference/test_cad_reference.py). Production fitting, topology verification and FreeCAD round trip remain required. |
-| M5, T47 | [Synthetic dataset generator](../reference/qualification_oracle.py) and [join/registration checks](../reference/test_qualification_reference.py). Numeric oracle results cannot qualify the rig. |
+| M5, T47 | [Synthetic dataset generator](../reference/qualification_oracle.py) and [join/registration checks](../reference/test_qualification_reference.py). [Runtime CLI and measurement checks](../../tests/test_accuracy.py) use the independent 90-row oracle and verify the archived report join, rigid registration and reopened curves. Numeric oracle results cannot qualify the rig. |
 | M6a/M6r, T11/T21/T34 | [Screen designs](../reference/desktop.html) and [interaction states](19-desktop-design.md). GUI test coverage requires the real PySide6 application. |
 | M6a-4, T11/T12/T38 | [Named-machine desktop and Work Area measurements](../evidence/desktop-performance.md), with raw samples, timing endpoints and remaining workspace checks. |
 | M7 | [Build, installation and publication matrix](21-commercial-delivery.md). Record the real artifact hashes and approved dependency review before release. |
@@ -96,3 +96,4 @@ CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/
 | M4 | M0b diagnostics, M6r editor and owner-controlled scope changes | Ticket exits in the [roadmap](12-roadmap.md) |
 | D29 | Work Area editor preview and compatibility attestation | T33–T35; unbound drafts remain blocked by the shared resolver |
 | D30 | Desktop CAD review and guarded publication | T48, T51 and [offscreen export checks](../../tests/test_gui_export.py) for CLI digest parity, acknowledgment, overwrite, obsolete revision, cancellation and partial publication |
+| D31 | Offline qualification comparison with separated sources and cohorts | T47 and the [runtime accuracy suite](../../tests/test_accuracy.py) |

@@ -226,7 +226,7 @@ def _ring_polygons(entities) -> list[Polygon]:
     paths = []
     for entity in entities:
         points = np.round(_sample_entity(entity), decimals=9)
-        if isinstance(entity, DxfCircle):
+        if entity.dxftype() == "CIRCLE":
             points[-1] = points[0]
         paths.append(LineString(points))
     merged = unary_union(paths)
