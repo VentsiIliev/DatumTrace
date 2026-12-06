@@ -1,0 +1,318 @@
+"""Linux V4L2 inventory, negotiated capture, and raw diagnostics."""
+
+import re
+import stat
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from subprocess import TimeoutExpired, run
+from typing import Protocol, TypeAlias
+
+import cv2
+import numpy as np
+from numpy.typing import NDArray
+
+from datumtrace.capture.model import CameraControls, Size, SourceCapture
+from datumtrace.capture.sources import snapshot_camera
+from datumtrace.capture.stats import RawPreviewStats, raw_preview_stats
+from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
+
+# Kernel control IDs are stable across v4l2-ctl naming changes.
+_FOCUS = 0x009A090A
+_FOCUS_AUTO = 0x009A090C
+_EXPOSURE = 0x009A0902
+_EXPOSURE_AUTO = 0x009A0901
+_GAIN = 0x00980913
+_WHITE_BALANCE = 0x0098091A
+_WHITE_BALANCE_AUTO = 0x0098090C
+
+_CONTROL = re.compile(r"^\s*(\w+)\s+(0x[0-9a-fA-F]+)\s+\(([^)]+)\)\s*:\s*(.*)$")
+_INTEGER_ATTRIBUTE = re.compile(r"\b(min|max|step|default|value)=(-?\d+)(?=\s|$)")
+_FLAGS = re.compile(r"\bflags=(.*)$")
+_RAW_FORMATS = frozenset(
+    {"YUYV", "UYVY", "GREY", "RGB3", "BGR3", "NV12", "NV21", "YU12", "YV12"}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ControlReadback:
+    name: str
+    id: int
+    kind: str
+    minimum: int | None
+    maximum: int | None
+    step: int | None
+    default: int | None
+    value: int | None
+    flags: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CameraDiagnostics:
+    device: str
+    devices: tuple[str, ...]
+    requested_size: Size | None
+    image_size: Size
+    pixel_format: str | None
+    controls: tuple[ControlReadback, ...]
+    camera_controls: CameraControls
+    capture: SourceCapture | None
+    stats: RawPreviewStats | None
+
+
+def parse_controls(output: str) -> tuple[ControlReadback, ...]:
+    controls = []
+    for line in output.splitlines():
+        match = _CONTROL.fullmatch(line)
+        if not match:
+            continue
+        name, control_id, kind, attributes = match.groups()
+        values = {
+            key: int(value) for key, value in _INTEGER_ATTRIBUTE.findall(attributes)
+        }
+        flags = _FLAGS.search(attributes)
+        controls.append(
+            ControlReadback(
+                name,
+                int(control_id, 16),
+                kind.strip(),
+                values.get("min"),
+                values.get("max"),
+                values.get("step"),
+                values.get("default"),
+                values.get("value"),
+                ()
+                if flags is None
+                else tuple(flag.strip() for flag in flags[1].split(",")),
+            )
+        )
+    return tuple(controls)
+
+
+def _controls(device: Path) -> tuple[ControlReadback, ...]:
+    try:
+        result = run(
+            ["v4l2-ctl", "--device", str(device), "--list-ctrls"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, TimeoutExpired):
+        return ()
+    return parse_controls(result.stdout) if result.returncode == 0 else ()
+
+
+def _typed_controls(readbacks: tuple[ControlReadback, ...]) -> CameraControls:
+    values = {
+        record.id: record.value
+        for record in readbacks
+        if not {"inactive", "disabled", "write-only"}.intersection(record.flags)
+    }
+
+    def number(control_id: int) -> float | None:
+        value = values.get(control_id)
+        return None if value is None else float(value)
+
+    def toggle(control_id: int) -> bool | None:
+        value = values.get(control_id)
+        return bool(value) if value in (0, 1) else None
+
+    exposure_mode = values.get(_EXPOSURE_AUTO)
+    return CameraControls(
+        focus=number(_FOCUS),
+        focus_auto=toggle(_FOCUS_AUTO),
+        exposure=number(_EXPOSURE),
+        exposure_auto=None if exposure_mode not in (0, 1, 2, 3) else exposure_mode != 1,
+        gain=number(_GAIN),
+        white_balance=number(_WHITE_BALANCE),
+        white_balance_auto=toggle(_WHITE_BALANCE_AUTO),
+    )
+
+
+def _device_path(device: Path) -> Path:
+    try:
+        node = device.resolve(strict=True)
+        if not stat.S_ISCHR(node.stat().st_mode) or not re.fullmatch(
+            r"video[0-9]+", node.name
+        ):
+            raise OSError("Expected a V4L2 video character device.")
+    except (OSError, RuntimeError) as error:
+        raise _unavailable(device, "The V4L2 video device is unavailable.") from error
+    return node
+
+
+def _unavailable(device: Path, message: str) -> ContractError:
+    return ContractError(
+        diagnostic("CAMERA_UNAVAILABLE", "capture", message, artifact=str(device))
+    )
+
+
+class CameraStream(Protocol):
+    """The stream operations needed by the diagnostics adapter."""
+
+    def isOpened(self) -> bool: ...
+    def get_properties(self) -> Mapping[str, object]: ...
+    def capture(self) -> NDArray[np.integer | np.floating] | None: ...
+    def close(self) -> None: ...
+
+
+CameraFactory: TypeAlias = Callable[[Path, Size | None, bool], CameraStream]
+
+
+def _integer(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _fourcc(value: object) -> str | None:
+    number = _integer(value)
+    if number is None or not 0 < number < 2**32:
+        return None
+    return number.to_bytes(4, "little").decode("ascii", errors="replace")
+
+
+def _size(properties: Mapping[str, object], device: Path) -> Size:
+    width = _integer(properties.get("width"))
+    height = _integer(properties.get("height"))
+    if width is None or height is None or width <= 0 or height <= 0:
+        raise _unavailable(
+            device, "The driver did not report a valid negotiated resolution."
+        )
+    return width, height
+
+
+class _OpenCVStream:
+    def __init__(self, device: Path, size: Size | None, capture: bool) -> None:
+        self._camera = cv2.VideoCapture(str(device), cv2.CAP_V4L2)
+        try:
+            if self._camera.isOpened():
+                if (
+                    capture
+                    and _fourcc(self._camera.get(cv2.CAP_PROP_FOURCC))
+                    not in _RAW_FORMATS
+                ):
+                    self._camera.set(
+                        cv2.CAP_PROP_FOURCC, int.from_bytes(b"YUYV", "little")
+                    )
+                if size is not None:
+                    self._camera.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+                    self._camera.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+        except cv2.error:
+            self._camera.release()
+            raise
+
+    def isOpened(self) -> bool:
+        return self._camera.isOpened()
+
+    def get_properties(self) -> Mapping[str, object]:
+        return {
+            "width": self._camera.get(cv2.CAP_PROP_FRAME_WIDTH),
+            "height": self._camera.get(cv2.CAP_PROP_FRAME_HEIGHT),
+            "fourcc": self._camera.get(cv2.CAP_PROP_FOURCC),
+            "backend_name": "V4L2",
+        }
+
+    def capture(self) -> NDArray[np.integer | np.floating] | None:
+        ok, pixels = self._camera.read()
+        return pixels if ok else None
+
+    def close(self) -> None:
+        self._camera.release()
+
+
+def inspect_camera(
+    device: Path,
+    *,
+    requested_size: Size | None,
+    capture: bool,
+    clock: Callable[[], datetime],
+    open_camera: CameraFactory | None = None,
+) -> tuple[CameraDiagnostics, tuple[Diagnostic, ...]]:
+    node = _device_path(device)
+    factory = _OpenCVStream if open_camera is None else open_camera
+    try:
+        camera = factory(node, requested_size, capture)
+        try:
+            if not camera.isOpened():
+                raise _unavailable(device, "Could not open the V4L2 capture device.")
+            properties = camera.get_properties()
+            if properties.get("backend_name") != "V4L2":
+                raise _unavailable(
+                    device, "The camera stream did not use the V4L2 backend."
+                )
+            size = _size(properties, device)
+            if requested_size is not None and size != requested_size:
+                raise _unavailable(
+                    device, f"The camera negotiated {size}, requested {requested_size}."
+                )
+            pixel_format = _fourcc(properties.get("fourcc"))
+            snapshot = None
+            if capture:
+                if pixel_format not in _RAW_FORMATS:
+                    raise _unavailable(
+                        device, "Could not negotiate an uncompressed camera mode."
+                    )
+                pixels = camera.capture()
+                if pixels is None or pixels.shape[:2] != (size[1], size[0]):
+                    raise _unavailable(
+                        device, "The read failed or the frame size changed."
+                    )
+                acquired_at = clock()
+                if acquired_at.utcoffset() is None:
+                    raise ValueError(
+                        "Camera acquisition requires a timezone-aware clock."
+                    )
+                snapshot = snapshot_camera(
+                    pixels, source_id=str(device), captured_at=acquired_at
+                )
+            readbacks = _controls(node)
+        finally:
+            camera.close()
+    except (cv2.error, OSError) as error:
+        raise _unavailable(device, "The V4L2 capture operation failed.") from error
+
+    typed_controls = _typed_controls(readbacks)
+    diagnostics = []
+    for field in CameraControls.__dataclass_fields__:
+        if getattr(typed_controls, field) is None:
+            diagnostics.append(
+                diagnostic(
+                    "CONTROL_UNKNOWN",
+                    "capture",
+                    f"Camera control {field} is unknown.",
+                    pointer=f"/camera_controls/{field}",
+                    artifact=str(device),
+                )
+            )
+    stats = raw_preview_stats(snapshot.frame) if snapshot is not None else None
+    if stats is not None and (
+        stats.empty_panel_uniformity is None
+        or stats.empty_panel_uniformity > 0.10
+        or not 230 <= stats.median <= 250
+    ):
+        message = (
+            "Zero median prevents an empty-panel uniformity measurement."
+            if stats.empty_panel_uniformity is None
+            else "The raw full-frame statistics are outside the recommended empty-panel range."
+        )
+        diagnostics.append(
+            diagnostic("EXPOSURE_WARNING", "capture", message, artifact=str(device))
+        )
+    inspection = CameraDiagnostics(
+        str(device),
+        tuple(sorted(map(str, Path("/dev").glob("video[0-9]*")))),
+        requested_size,
+        size,
+        pixel_format,
+        readbacks,
+        typed_controls,
+        snapshot,
+        stats,
+    )
+    return inspection, tuple(diagnostics)

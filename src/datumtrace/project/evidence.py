@@ -185,6 +185,19 @@ def check_capture_evidence(
     ):
         _require_match(valid, field)
 
+    check_capture_setup(
+        capture, profile, session_id=session_id, operation_time=operation_time
+    )
+
+
+def check_capture_setup(
+    capture: CaptureRecord,
+    profile: WireDocument,
+    *,
+    session_id: str,
+    operation_time: datetime,
+) -> None:
+    """Check capture identity and timing against the current profile."""
     values = _values(profile, Slot.CALIBRATION)
     plane, verification_values = values["plane"], values["verification"]
     if plane is None or plane["status"] != "passed" or verification_values is None:
