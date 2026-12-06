@@ -1,0 +1,106 @@
+{
+  "artifacts": {
+    "board.json": {
+      "schema": "board",
+      "sha256": "af317228a076182d5d46a724c3d9f6dd07ea2abbfd5febd2e08d28b2236156be"
+    },
+    "calibration.json": {
+      "schema": "calibration",
+      "sha256": "5083218027b069cd1c5eeec77d3a3ba2fb6a78270db3ef245666ff4a0a247a03"
+    },
+    "candidate.json": {
+      "schema": "candidate",
+      "sha256": "fd5e0f926ed691805cd74e9812d3e733f5c6dfa9755003c07ec09884376a6e4d"
+    },
+    "capture.json": {
+      "schema": "capture",
+      "sha256": "a945c11eaa31f994ec247f0c7dd66dbb10f148a2c37d645d56854814d303805b"
+    },
+    "empty_panel.png": {
+      "schema": null,
+      "sha256": "38d56c4925286c9cea244bc27773bb1d643aa24be348e5ac31d0f7f88b411cc6"
+    },
+    "flat_field.json": {
+      "schema": "flat_field",
+      "sha256": "53034a1b9601b032c1846fcf518790c992193a4a065751e92d7ed5156d0ee515"
+    },
+    "manifest.json": {
+      "schema": "manifest",
+      "sha256": "7df77d174c77fcab5ed7bc0ff5b3d1a4f3a5af0e68b45a76c4a1aaf84dc1abd3"
+    },
+    "part.png": {
+      "schema": null,
+      "sha256": "45a89c5e4b8a855434e6db277ade47bf4394f1573d4efdced5f55e36e58a3444"
+    },
+    "preview.report.json": {
+      "schema": "report",
+      "sha256": "0c72809bfc8e150614acbd7f015ea18e197cea49a573a8924af2fd788e5f6654"
+    },
+    "protocol.json": {
+      "schema": "protocol",
+      "sha256": "6151ea6dfd4d2b36c361b604d6d65697c1f2001042f1aad500b4256ed6f206e8"
+    },
+    "reference.json": {
+      "schema": "reference",
+      "sha256": "f88370c60131c082aa5272bff770f3f52b161b401242e0d2d5baec98c03f7639"
+    },
+    "review_subject.json": {
+      "schema": "review_subject",
+      "sha256": "3bc38c00e402c5b43c2c6b2e67c86807a7a5476f604b632e734cf0255ea2cd2f"
+    },
+    "rings.json": {
+      "schema": "rings",
+      "sha256": "854c31bebd37722206fc8fcaacf5d99cda8814e6a2a09a5eedb9c8611de778f8"
+    },
+    "settings.json": {
+      "schema": "settings",
+      "sha256": "534856345b064b74e1037afaa5993b1a1820f53333ab7da1ad6cc59a2e09f25b"
+    },
+    "settings_input.json": {
+      "schema": "settings_input",
+      "sha256": "f5d72b4b809c9e380c2529fa56c8d17911bed19749192a536e8d041b71e6bb16"
+    },
+    "stale_work_area.json": {
+      "schema": "work_area",
+      "sha256": "4610d9d11ab346b8f741ca27bd27bcd9de3fd0d8fafefc59d6a476962dc5972a"
+    },
+    "stale_work_area.report.json": {
+      "schema": "report",
+      "sha256": "c038e40cd4d765675524b616ddcf9b3426cd3c3b8bc64710b7f7b63d267bcd78"
+    },
+    "synthetic_rings.json": {
+      "schema": "rings",
+      "sha256": "f0d517616bf886bd376c03f0b3ffe009cc9be933c5f4bc067c9df2d16ef82ccd"
+    },
+    "work_area.json": {
+      "schema": "work_area",
+      "sha256": "22d75915ba209f32dba1e6b26dd86858ae97c8794829b2f765d6123512205499"
+    }
+  },
+  "cases": {
+    "archived_export": {
+      "exit_code": 0,
+      "review_sha256": "3bc38c00e402c5b43c2c6b2e67c86807a7a5476f604b632e734cf0255ea2cd2f",
+      "writes_dxf": true
+    },
+    "changed_review": {
+      "code": "REVIEW_MISMATCH",
+      "exit_code": 4,
+      "writes_dxf": false
+    },
+    "stale_selection": {
+      "code": "STALE_WORK_AREA",
+      "exit_code": 3,
+      "writes_rings": false
+    },
+    "synthetic_opt_in_required": {
+      "code": "UNVERIFIED_EXPORT",
+      "exit_code": 4,
+      "writes_dxf": false
+    },
+    "verified_capture": {
+      "exit_code": 0,
+      "writes_rings": true
+    }
+  }
+}

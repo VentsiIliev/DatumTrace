@@ -1,0 +1,45 @@
+code	phase	severity	exit_code	review_required	stages	trigger	action
+INVALID_ARGUMENT	input	error	2	false	cli	Unknown flag, invalid value, incompatible flags or missing required argument.	Correct the command using its help.
+INPUT_NOT_FOUND	input	error	2	false	project,capture,cli	A required named input is absent.	Restore the input or correct the path.
+INPUT_READ_FAILED	input	error	2	false	project,capture,cli	An existing input cannot be read or its declared image format cannot be decoded.	Check permissions and the input format.
+INVALID_JSON	input	error	2	false	project	Invalid UTF-8, BOM, duplicate object key, invalid JSON syntax, nonfinite value or invalid Unicode scalar.	Regenerate the file with the strict JSON writer.
+UNSUPPORTED_SCHEMA	input	error	2	false	project	An otherwise readable top-level document declares an unsupported schema version.	Use a tool that supports that schema.
+INVALID_SCHEMA	input	error	2	false	project	Required or nullable fields, enum values, shapes or types violate their document contract.	Correct the field reported by its JSON pointer.
+ARTIFACT_MISMATCH	input	error	2	false	project,export,accuracy	Declared hashes, captured identities, artifact pairs or archive invariants conflict.	Restore the matching files or regenerate the artifacts.
+INVALID_PATH	input	error	2	false	project,export,cli	A path escapes its declared root or a destination aliases an input or another destination.	Choose a distinct destination and a valid project-relative input path.
+INVALID_WORK_AREA	input	error	2	false	vision,project	Work Area values, polygon shape or reset representation are malformed.	Repair or explicitly replace the selection.
+INVALID_RINGS	input	error	2	false	project,geometry	A persisted rings handoff violates canonical ring ordering, topology, or measurement invariants.	Regenerate the handoff or correct the independent ring fixture.
+CAMERA_UNAVAILABLE	setup	error	3	false	capture	The requested camera cannot be opened, disappears or cannot negotiate the required mode.	Reconnect it or select a supported mode.
+CONTROL_UNKNOWN	setup	warning	0	false	capture	A device does not expose a required control readback.	Inspect the control and confirm fixed operation if possible.
+SETUP_NOT_CONFIRMED	setup	error	3	false	capture,calibration	A required setup confirmation or file capture attestation is missing or fixed essential controls cannot be established.	Confirm the capture setup or fix the rig before measuring.
+STALE_CALIBRATION	setup	error	3	false	calibration,vision	An operation requiring verification receives a missing, failed, stale or incompatible profile or capture session.	Complete current calibration and reference verification.
+STALE_WORK_AREA	setup	error	3	false	vision,project	A valid configured selection is unbound or incompatible with image size, imaging signature or pose.	Reconfirm or replace it, or explicitly select full frame.
+STALE_FLAT_FIELD	setup	error	3	false	vision	A valid enabled flat-field record conflicts with the capture setup, pose, signature, dimensions or session.	Acquire a compatible flat field or disable correction.
+CALIBRATION_QUALITY	quality	error	4	false	calibration	Required corner, coverage, fit or hold-out checks failed.	Improve the rig or calibration images and retry.
+REFERENCE_FAILED	quality	error	4	false	calibration	The reference is ambiguous, unusable or outside the permitted residual.	Inspect the reference and rerun verification.
+EXPOSURE_WARNING	quality	warning	0	false	capture,vision	Descriptive exposure or illumination metrics fall outside the recommended range.	Inspect the image and backlight.
+INVALID_FLAT_FIELD	quality	error	4	false	vision	Compatible flat-image samples are nonfinite or nonpositive at valid selected centers.	Acquire a usable flat field or disable correction.
+ROI_EMPTY	quality	error	4	false	vision	There are no usable valid centers, or effective threshold data is empty, constant or nonfinite.	Adjust selection, lighting or input quality.
+ROI_BOUNDARY_CONTACT	quality	error	4	false	vision	A foreground pixel or contour reaches a Work Area, image or invalid-remap safety boundary.	Move the part, correct the selection or recapture.
+OPEN_RING	quality	error	4	false	vision	A contour is open without established safety boundary contact.	Inspect the overlay and recapture or adjust the segmentation.
+OUTSIDE_REGION	quality	error	4	false	vision	The part exceeds the calibrated hull or valid projective domain.	Move the part into the qualified region or recalibrate.
+NO_PART	quality	error	4	false	vision	Usable segmentation yields no measurable foreground part.	Check placement, threshold and polarity.
+MULTIPLE_OUTERS	quality	error	4	false	vision	Segmentation yields multiple disconnected depth-zero material rings.	Capture only one part in the selected region.
+INVALID_TOPOLOGY	quality	error	4	false	vision,geometry	During detection or reconstruction, boundaries intersect, touch, overlap or violate supported containment.	Inspect the measured outline or use tighter reconstruction settings.
+FIT_FALLBACK	quality	warning	0	false	geometry	Reconstruction retains a valid polyline fallback instead of a simpler fit.	Inspect the flagged spans in the candidate.
+FIT_DEVIATION	quality	error	4	false	geometry	Neither the proposed fit nor its allowed fallback can meet fidelity or closure checks.	Inspect geometry and report the failed fit or fallback.
+TOPOLOGY_MISMATCH	review	error	4	false	app	Observed holes disagree with the declared expected inventory.	Correct capture or the declared fixture inventory.
+UNVERIFIED_EXPORT	review	error	4	false	app	Independent input lacks the required unverified-export opt-in or report destination.	Use the explicit opt-in and labeled report, or provide verified evidence.
+REVIEW_REQUIRED	review	error	4	true	app	Publication lacks acknowledgment of the exact current review subject.	Preview and acknowledge the current candidate.
+REVIEW_MISMATCH	review	error	4	true	app	The supplied acknowledgment digest differs from the current review subject.	Repeat preview and acknowledge the new digest.
+MEASUREMENT_FAILED	quality	error	4	false	accuracy	A required observation is blocked, unavailable or missing from qualification data.	Inspect run identity and missing or failed observations.
+ACCURACY_GATE_FAILED	quality	error	4	false	accuracy	Complete eligible observations fail the applicable A1 or A2 qualification gate.	Report the measured result and obtain owner review.
+CANCELLED	control	error	4	false	app	An explicitly requested operation was canceled before publication.	Restart the operation if required.
+OBSOLETE_REVISION	control	error	4	false	app	The revision guard rejected a candidate at the publication boundary.	Rebuild the candidate from current project state.
+DESTINATION_EXISTS	publication	error	5	false	project,export	Atomic no-replace found an existing output, including a competing writer.	Choose a new path or explicitly authorize overwrite.
+WRITE_FAILED	publication	error	5	false	project,export	A staged write, flush or publication failed without a newly committed DXF.	Inspect destination, permissions and filesystem status.
+DXF_AUDIT_FAILED	publication	error	5	false	export	Staged DXF fails audit, re-read or interchange checks.	Inspect export diagnostics and correct the encoder or geometry.
+UNPAIRED_REPORT	publication	error	5	false	export	Independent export published a mandatory report but the intended DXF did not commit.	The report is prospective. Retry export and check the hash pair.
+DXF_PUBLISHED_REPORT_FAILED	publication	error	5	false	export	Verified export committed a DXF but its requested report failed to publish.	Use the reported DXF path/hash to identify the committed artifact.
+COMMIT_DURABILITY_UNKNOWN	publication	error	5	false	project,export	A final name was committed but the containing directory could not be flushed.	Report the committed path/hash and verify disk state before retrying.
+INTERNAL_ERROR	internal	error	5	false	app	An unexpected defect reaches the application adapter.	Report the reproducible inputs and diagnostics.

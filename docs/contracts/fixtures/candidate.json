@@ -1,0 +1,1 @@
+{"frame":"cad_mm","origin_plane_mm":[16.0,7.0],"rings":[{"fallback":false,"id":0,"primitives":[{"bulges":[0.0,0.0,0.0,0.0],"kind":"polyline","vertices_mm":[[0.0,0.0],[27.0,0.0],[27.0,27.0],[0.0,27.0]]}]}],"schema":1}

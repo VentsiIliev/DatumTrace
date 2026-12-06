@@ -1,0 +1,1 @@
+{"boundary_margin_px":10,"coordinate_frame":"undistorted_image_px","enabled":false,"image_size":[64,64],"imaging_signature":"9f42aadcd1b57d3a9bab5018f4dd1b20727ad97ffdc2ecf41431bbb7119aa33c","pose_id":"fixture-pose","schema":1,"selection_mode":"rectangle","vertices_px":[[-0.5,-0.5],[63.5,-0.5],[63.5,63.5],[-0.5,63.5]]}

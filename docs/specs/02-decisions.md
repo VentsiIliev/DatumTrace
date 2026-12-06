@@ -25,4 +25,13 @@ Revision 1.3
 | D19 | **C4.** A1 and A2 gate a validated release. An experimental demonstration can report failures. Thickness stress observations outside the predeclared envelope are reported separately. |
 | D20 | One material outer and direct holes in MVP. Block unsupported components and islands. Use expected topology or operator review for ambiguity and potential touching-part merges. |
 
+## P0 contract decisions
+
+| ID | Accepted refinement |
+| --- | --- |
+| D21 | Use locally registered Draft 2020-12 schemas, typed canonical bytes and separate semantic checks. CLI settings patches and persisted resolved settings use separate schemas. |
+| D22 | Persist explicit capture evidence linking source bytes, capture session/pose and verification digest. Archive verified rings carry the immutable capture and verification pair. |
+| D23 | CLI publication requires the current preview digest. It binds measured rings, the actual CAD candidate, reconstruction identity and resolved reconstruction settings. |
+| D24 | Use the diagnostic catalog as the source for code metadata and precedence in both CLI and GUI. Preserve failure effects on destinations and report partial publication explicitly. |
+
 D16–D18 record owner-confirmed decisions. The remaining review resolutions were made under the owner's delegation for revision 1.3. Reopen a decision through an ADR and update the traceability table in [Verification](11-verification.md). The owner signs off on the measured envelope, G1, G2, and any later change to release scope or accuracy claims.

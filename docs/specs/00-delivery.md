@@ -2,7 +2,7 @@
 
 Revision 1.3 · Approved planning baseline · 6 December 2026
 
-The companion Markdown specifications are normative. The engineering plan in Word summarizes this baseline. Revision 1.2 and its wireframes are historical references. Build starts at M0a as described in the [roadmap](12-roadmap.md).
+The companion Markdown specifications are normative. The engineering plan in Word summarizes this baseline. Revision 1.2 and its wireframes are historical references. Build starts at M0a as described in the [roadmap](12-roadmap.md). The [P0 contract package](../contracts/README.md) is normative for wire formats, facade signatures and diagnostic behavior.
 
 DatumTrace converts a calibrated backlit photograph of one flat, opaque part into millimetre DXF. It preserves the original image, the measured plane rings and the provenance of any fitted output. The MVP uses a fixed USB camera, an LED backlight and a ChArUco board. The CLI and PySide6 desktop app share the same application facade. Manual Work Area Selection is required.
 

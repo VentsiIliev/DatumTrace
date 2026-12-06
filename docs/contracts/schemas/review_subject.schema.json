@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:datumtrace:contracts:v1:review_subject",
+  "title": "DatumTrace review subject",
+  "$ref": "urn:datumtrace:contracts:v1#/$defs/reviewSubject"
+}

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:datumtrace:contracts:v1:settings_input",
+  "title": "DatumTrace settings input",
+  "$ref": "urn:datumtrace:contracts:v1#/$defs/settingsInput"
+}

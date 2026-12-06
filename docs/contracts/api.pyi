@@ -1,0 +1,499 @@
+"""Normative Python 3.11 interface sketch for the future datumtrace.app facade."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Generic, Literal, NewType, Protocol, TypeAlias, TypeVar
+
+Digest = NewType("Digest", str)
+PointPx: TypeAlias = tuple[float, float]
+PointMm: TypeAlias = tuple[float, float]
+Size: TypeAlias = tuple[int, int]
+BoxPx: TypeAlias = tuple[int, int, int, int]
+BoxMm: TypeAlias = tuple[float, float, float, float]
+Matrix3: TypeAlias = tuple[
+    tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]
+]
+Distortion: TypeAlias = tuple[float, float, float, float, float]
+Threshold: TypeAlias = int | Literal["auto"]
+Polarity: TypeAlias = Literal["dark_on_light", "light_on_dark"]
+Stage: TypeAlias = Literal[
+    "accuracy",
+    "app",
+    "calibration",
+    "capture",
+    "cli",
+    "export",
+    "geometry",
+    "project",
+    "vision",
+]
+FitStatus: TypeAlias = Literal["passed", "failed"]
+DiagnosticCode: TypeAlias = Literal[
+    "INVALID_ARGUMENT",
+    "INPUT_NOT_FOUND",
+    "INPUT_READ_FAILED",
+    "INVALID_JSON",
+    "UNSUPPORTED_SCHEMA",
+    "INVALID_SCHEMA",
+    "ARTIFACT_MISMATCH",
+    "INVALID_PATH",
+    "INVALID_WORK_AREA",
+    "INVALID_RINGS",
+    "CAMERA_UNAVAILABLE",
+    "CONTROL_UNKNOWN",
+    "SETUP_NOT_CONFIRMED",
+    "STALE_CALIBRATION",
+    "STALE_WORK_AREA",
+    "STALE_FLAT_FIELD",
+    "CALIBRATION_QUALITY",
+    "REFERENCE_FAILED",
+    "EXPOSURE_WARNING",
+    "INVALID_FLAT_FIELD",
+    "ROI_EMPTY",
+    "ROI_BOUNDARY_CONTACT",
+    "OPEN_RING",
+    "OUTSIDE_REGION",
+    "NO_PART",
+    "MULTIPLE_OUTERS",
+    "INVALID_TOPOLOGY",
+    "FIT_FALLBACK",
+    "FIT_DEVIATION",
+    "TOPOLOGY_MISMATCH",
+    "UNVERIFIED_EXPORT",
+    "REVIEW_REQUIRED",
+    "REVIEW_MISMATCH",
+    "MEASUREMENT_FAILED",
+    "ACCURACY_GATE_FAILED",
+    "CANCELLED",
+    "OBSOLETE_REVISION",
+    "DESTINATION_EXISTS",
+    "WRITE_FAILED",
+    "DXF_AUDIT_FAILED",
+    "UNPAIRED_REPORT",
+    "DXF_PUBLISHED_REPORT_FAILED",
+    "COMMIT_DURABILITY_UNKNOWN",
+    "INTERNAL_ERROR",
+]
+_T = TypeVar("_T")
+
+@dataclass(frozen=True, slots=True)
+class Diagnostic:
+    code: DiagnosticCode
+    severity: Literal["info", "warning", "error"]
+    stage: Stage
+    message: str
+    review_required: bool
+    ring_id: int | None = None
+    region_px: tuple[float, float, float, float] | None = None
+    pointer: str | None = None
+    artifact: str | None = None
+
+@dataclass(frozen=True, slots=True)
+class Ok(Generic[_T]):
+    value: _T
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+@dataclass(frozen=True, slots=True)
+class Failure:
+    diagnostics: tuple[Diagnostic, ...]
+
+Result: TypeAlias = Ok[_T] | Failure
+
+class CancelCheck(Protocol):
+    def __call__(self) -> bool: ...
+
+@dataclass(frozen=True, slots=True)
+class Frame:
+    gray8: bytes
+    image_size: Size
+    source_kind: Literal["camera", "file", "synthetic"]
+    source_id: str
+    image_sha256: Digest
+    captured_at: datetime | None
+
+@dataclass(frozen=True, slots=True)
+class CameraControls:
+    focus: float | None
+    focus_auto: bool | None
+    exposure: float | None
+    exposure_auto: bool | None
+    gain: float | None
+    white_balance: float | None
+    white_balance_auto: bool | None
+
+@dataclass(frozen=True, slots=True)
+class Camera:
+    source_id: str
+    image_size: Size
+    controls: CameraControls
+    undistortion: Literal["same_k_bilinear_v1"]
+
+@dataclass(frozen=True, slots=True)
+class Board:
+    squares_x: int
+    squares_y: int
+    square_x_mm: float
+    square_y_mm: float
+    marker_mm: float
+    dictionary: str
+    measurement_id: str
+
+@dataclass(frozen=True, slots=True)
+class Intrinsics:
+    K: Matrix3 | None
+    dist: Distortion | None
+    training_sha256: tuple[Digest, ...]
+    holdout_sha256: tuple[Digest, ...]
+    excluded_sha256: tuple[Digest, ...]
+    training_rms_px: float | None
+    holdout_rms_px: float | None
+    status: FitStatus
+
+@dataclass(frozen=True, slots=True)
+class PlaneSetup:
+    pose_id: str
+    board_plane_offset_mm: float
+
+@dataclass(frozen=True, slots=True)
+class Plane:
+    H: Matrix3 | None
+    image_sha256: Digest
+    training_ids: tuple[int, ...]
+    inlier_ids: tuple[int, ...]
+    holdout_ids: tuple[int, ...]
+    holdout_errors_mm: tuple[float, ...] | None
+    hull_mm: tuple[PointMm, ...] | None
+    pose_id: str
+    board_plane_offset_mm: float
+    status: FitStatus
+
+@dataclass(frozen=True, slots=True)
+class Verification:
+    session_id: str
+    pose_id: str
+    calibration_sha256: Digest
+    reference_sha256: Digest
+    reference_image_sha256: Digest
+    reference_id: str
+    feature_id: str
+    reference_mm: float
+    measured_mm: float | None
+    verified_at: datetime
+    status: Literal["passed", "failed", "stale"]
+
+@dataclass(frozen=True, slots=True)
+class CalibrationProfile:
+    camera: Camera
+    board: Board
+    intrinsics: Intrinsics | None
+    plane: Plane | None
+    verification: Verification | None
+    created_at: datetime
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    reference_id: str
+    feature_id: str
+    kind: Literal["rectangle_long_side"]
+    length_mm: float
+    short_side_mm: float
+    measurement_id: str
+
+@dataclass(frozen=True, slots=True)
+class CaptureRecord:
+    source_kind: Literal["camera", "file"]
+    confirmation: Literal["camera_acquired", "file_attested"]
+    source_id: str
+    image_sha256: Digest
+    image_size: Size
+    session_id: str
+    pose_id: str
+    captured_at: datetime
+    imaging_signature: Digest
+    calibration_sha256: Digest
+    verification_sha256: Digest
+
+@dataclass(frozen=True, slots=True)
+class WorkArea:
+    enabled: bool
+    coordinate_frame: Literal["undistorted_image_px"]
+    image_size: Size
+    selection_mode: Literal["rectangle", "quadrilateral"]
+    vertices_px: tuple[PointPx, PointPx, PointPx, PointPx]
+    boundary_margin_px: int
+    imaging_signature: Digest | None
+    pose_id: str | None
+
+@dataclass(frozen=True, slots=True)
+class FlatField:
+    frame: Frame
+    imaging_signature: Digest
+    pose_id: str
+    session_id: str
+
+@dataclass(frozen=True, slots=True)
+class DetectionSettings:
+    threshold: Threshold
+    polarity: Polarity
+    flatten: bool
+
+@dataclass(frozen=True, slots=True)
+class ReconstructionSettings:
+    fit_enabled: bool
+    tolerance_mm: float
+    corner_angle_deg: float
+    origin_mode: Literal["lower_left", "centroid"]
+    target: Literal["cad", "cam"]
+    polyline_mode: Literal["bulge", "entities"]
+    regularize: Literal[0, 1]
+    splines: Literal["off"]
+
+@dataclass(frozen=True, slots=True)
+class MetricRing:
+    id: int
+    role: Literal["outer", "hole"]
+    parent: int | None
+    points_mm: tuple[PointMm, ...]
+
+@dataclass(frozen=True, slots=True)
+class Provenance:
+    kind: Literal["verified_capture", "unverified", "synthetic"]
+    image_sha256: Digest | None
+    calibration_sha256: Digest | None
+    capture: CaptureRecord | None
+    verification: Verification | None
+    work_area: WorkArea | None
+    work_area_sha256: Digest | None
+    flat_field_sha256: Digest | None
+    algorithm_id: str
+    settings: DetectionSettings
+    threshold_level: float | None
+    diagnostics: tuple[Diagnostic, ...]
+
+@dataclass(frozen=True, slots=True)
+class Rings:
+    inputs: Provenance
+    rings: tuple[MetricRing, ...]
+
+@dataclass(frozen=True, slots=True)
+class DetectionStats:
+    valid_pixel_count: int
+    bbox_px: BoxPx
+    selected_fraction: float
+
+@dataclass(frozen=True, slots=True)
+class DetectionResult:
+    status: Literal["success", "failed"]
+    rings: Rings | None
+    overlay_png: bytes | None
+    stats: DetectionStats | None
+    diagnostics: tuple[Diagnostic, ...]
+
+@dataclass(frozen=True, slots=True)
+class CalibrationResult:
+    status: Literal["success", "failed"]
+    profile: CalibrationProfile | None
+    diagnostics: tuple[Diagnostic, ...]
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    start_mm: PointMm
+    end_mm: PointMm
+
+@dataclass(frozen=True, slots=True)
+class Arc:
+    center_mm: PointMm
+    radius_mm: float
+    start_rad: float
+    sweep_rad: float
+
+@dataclass(frozen=True, slots=True)
+class Circle:
+    center_mm: PointMm
+    radius_mm: float
+
+@dataclass(frozen=True, slots=True)
+class Polyline:
+    vertices_mm: tuple[PointMm, ...]
+    bulges: tuple[float, ...]
+
+Primitive: TypeAlias = Line | Arc | Circle | Polyline
+
+@dataclass(frozen=True, slots=True)
+class CandidateRing:
+    id: int
+    fallback: bool
+    primitives: tuple[Primitive, ...]
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    origin_plane_mm: PointMm
+    rings: tuple[CandidateRing, ...]
+
+@dataclass(frozen=True, slots=True)
+class GeometryStats:
+    ring_count: int
+    hole_count: int
+    source_vertices: int
+    segments: int
+    entity_counts: tuple[
+        tuple[Literal["LINE", "ARC", "CIRCLE", "LWPOLYLINE"], int], ...
+    ]
+    max_deviation_mm: float
+    rms_deviation_mm: float
+    bounds_mm: BoxMm
+    fallback_ring_ids: tuple[int, ...]
+
+@dataclass(frozen=True, slots=True)
+class Geometry:
+    measured: Rings
+    candidate: Candidate
+    settings: ReconstructionSettings
+    reconstruction_id: str
+    stats: GeometryStats
+
+@dataclass(frozen=True, slots=True)
+class ReviewSubject:
+    rings_sha256: Digest
+    candidate_sha256: Digest
+    reconstruction_id: str
+    settings: ReconstructionSettings
+    expected_holes: int | None
+
+@dataclass(frozen=True, slots=True)
+class ReviewPreview:
+    subject: ReviewSubject
+    review_sha256: Digest
+    overlay_png: bytes
+    publication_blocks: tuple[Diagnostic, ...]
+
+@dataclass(frozen=True, slots=True)
+class ReportRequest:
+    path: Path
+    operation: Literal["run", "export"]
+    source_settings_json: bytes | None
+    effective_settings_json: bytes
+    detection: DetectionStats | None
+    elapsed_ms: tuple[
+        tuple[
+            Literal[
+                "load",
+                "undistort",
+                "work_area",
+                "preprocess",
+                "contour",
+                "metric",
+                "reconstruct",
+                "review",
+            ],
+            float,
+        ],
+        ...,
+    ]
+    thickness_mm: float | None = None
+
+@dataclass(frozen=True, slots=True)
+class ExportRequest:
+    dxf_path: Path
+    report: ReportRequest | None
+    overwrite: bool
+    reviewed_sha256: Digest | None
+    expected_holes: int | None
+    allow_unverified: bool
+
+class CommitGuard(Protocol):
+    """Provide one lock-backed publication context for the expected project revision."""
+    def __enter__(self) -> bool: ...
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None: ...
+
+@dataclass(frozen=True, slots=True)
+class ExportResult:
+    status: Literal[
+        "success",
+        "failed",
+        "dxf_published_report_failed",
+        "unpaired_report",
+        "commit_durability_unknown",
+    ]
+    dxf_path: Path | None
+    dxf_sha256: Digest | None
+    report_path: Path | None
+    diagnostics: tuple[Diagnostic, ...]
+
+def read_frame(path: Path, *, source_id: str) -> Result[Frame]: ...
+def attest_file_capture(
+    frame: Frame,
+    profile: CalibrationProfile,
+    *,
+    session_id: str,
+    captured_at: datetime,
+    confirmed: bool,
+    now: datetime,
+) -> Result[CaptureRecord]: ...
+def issue_camera_capture(
+    frame: Frame,
+    profile: CalibrationProfile,
+    *,
+    live_camera: Camera,
+    session_id: str,
+    pose_id: str,
+    fixed_controls_confirmed: bool,
+    now: datetime,
+) -> Result[CaptureRecord]: ...
+def calibrate_intrinsics(
+    training: tuple[Frame, ...],
+    holdout: tuple[Frame, ...],
+    board: Board,
+    *,
+    camera: Camera,
+    created_at: datetime,
+    fixed_controls_confirmed: bool,
+    cancel: CancelCheck | None = None,
+) -> CalibrationResult: ...
+def calibrate_plane(
+    frame: Frame,
+    profile: CalibrationProfile,
+    setup: PlaneSetup,
+    *,
+    cancel: CancelCheck | None = None,
+) -> CalibrationResult: ...
+def verify_reference(
+    frame: Frame,
+    profile: CalibrationProfile,
+    reference: Reference,
+    *,
+    session_id: str,
+    verified_at: datetime,
+    cancel: CancelCheck | None = None,
+) -> CalibrationResult: ...
+def detect(
+    frame: Frame,
+    profile: CalibrationProfile,
+    settings: DetectionSettings,
+    *,
+    capture: CaptureRecord,
+    work_area: WorkArea | None = None,
+    flat_field: FlatField | None = None,
+    cancel: CancelCheck | None = None,
+) -> DetectionResult: ...
+def reconstruct(
+    rings: Rings,
+    settings: ReconstructionSettings,
+    *,
+    cancel: CancelCheck | None = None,
+) -> Result[Geometry]: ...
+def preview_review(
+    geometry: Geometry,
+    *,
+    expected_holes: int | None = None,
+    allow_unverified: bool = False,
+    report_requested: bool = False,
+) -> Result[ReviewPreview]: ...
+def export_dxf(
+    geometry: Geometry,
+    request: ExportRequest,
+    *,
+    guard: CommitGuard | None = None,
+    cancel: CancelCheck | None = None,
+) -> ExportResult: ...

@@ -54,6 +54,17 @@ Report measurement records are objects with `part_id`, `feature_id`, `kind`, `po
 | T47 | Accuracy join with rotated references, swapped feature IDs, missing repeats, duplicate observations and failed end verification. |
 | T48 | Interrupted generation commit, competing no-overwrite writers, obsolete revision before publish, report publication failure after a verified DXF commits, and mandatory report failure before an unverified DXF commits. |
 
+## P0 conformance checks
+
+| ID | Contract and oracle |
+| --- | --- |
+| T49 | D21: register schemas offline, reject unsupported or malformed documents, distinguish partial settings, and reproduce canonical fixture bytes and hashes. |
+| T50 | D22: reject changed archive capture/verification identity with valid JSON shape, preserve archived evidence after live staleness and block a mismatched Work Area. |
+| T51 | D23: preview emits exact review digest, identical replay uses it, and changed candidate or settings cannot publish. |
+| T52 | D24: catalog codes match the typed facade and wire enums. Assert phase precedence, emitted metadata, exit codes and unchanged destinations for blocked operations. |
+
+The [P0 fixture tests](../contracts/test_contracts.py) prove schema, hash and catalog properties. The [scenario walkthrough](../contracts/fixtures/README.md) defines additional expected runtime behavior for M0a and downstream tickets. T49–T52 include checks to implement against the actual adapters once they exist.
+
 CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/install. Explicitly mark hardware, manual FreeCAD and developer performance checks. Test physical failure fixtures for out-of-focus, one-sided shadow, missing board and overlap. Missing board during calibration is blocking. Focus, shadow and overlap are not universally identifiable from one silhouette. Record observed detection behavior and prevent publication on a declared fixture/quality mismatch. Current status is planning only, with no passing implementation or physical gate evidence.
 
 ## Revision 1.3 review resolutions

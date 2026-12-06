@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:datumtrace:contracts:v1:rings",
+  "title": "DatumTrace rings",
+  "$ref": "urn:datumtrace:contracts:v1#/$defs/rings"
+}

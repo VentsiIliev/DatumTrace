@@ -4,7 +4,7 @@ Revision 1.3
 
 | Ticket | Deliverable and exit |
 | --- | --- |
-| M0a | Package, version CLI, CI, boundary checks and typed schema ownership. Freeze parser tests and golden formats before downstream consumers. |
+| M0a | Package, version CLI, CI, boundary checks and typed schema ownership. Implement from the [P0 contracts, parser checks and golden files](../contracts/README.md). Run those checks before integrating downstream consumers. |
 | M0b | Camera/file source adapters, V4L2 diagnostics, uncalibrated preview statistics, rig inventory and owner-supplied reference artifacts. Support raw full-frame diagnostics. |
 | M1a | Intrinsics and synthetic geometry/coverage tests. |
 | M1b | Plane mapping and reference-only measurement operation, archive evidence and physical G1. The reference path supplies enough silhouette extraction for the calibration spike. |
