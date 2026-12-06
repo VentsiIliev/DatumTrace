@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "datumtrace"
+version = "0.1.0"
+description = "Convert calibrated backlit photographs of flat parts to millimetre DXF."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "ezdxf",
+    "numpy",
+    "opencv-contrib-python-headless",
+    "scikit-image",
+    "scipy",
+    "shapely",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6"]
+dev = ["build", "jsonschema", "mypy", "pytest", "ruff"]
+gui-test = ["pytest-qt"]
+
+[project.scripts]
+datumtrace = "datumtrace.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.ruff]
+target-version = "py311"
