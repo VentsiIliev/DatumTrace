@@ -4,27 +4,26 @@ DatumTrace is a planned machine-vision tool that converts a calibrated backlit p
 
 [Engineering specifications and Word plan](README-specs.md)
 
-## Python 3.11 foundation
+## Local development setup
 
-Install the core package in a clean virtual environment and try the installed CLI.
+From the repository root in Linux Bash, use Python 3.11 with virtual environment support.
 
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install .
+env -u PYTHONPATH python -m pip install -r requirements.txt
 datumtrace --version
 datumtrace --help
-```
-
-The CLI currently provides version and help. Both run headlessly. The optional
-`gui` extra supplies PySide6 for future desktop work.
-
-Use the `dev` extra for lint, contract and synthetic reference checks, and builds.
-The `gui-test` extra supplies pytest-qt for future GUI tests alongside `gui`.
-
-```bash
-python -m pip install ".[dev]"
 python -m ruff check .
-python -m pytest -q docs/contracts/test_contracts.py docs/reference
-python -m build
+env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q docs/contracts/test_contracts.py docs/reference
+env -u PYTHONPATH python -m build
 ```
+
+These commands clear inherited Python paths for pip, pytest, and the build.
+The pytest command also disables automatic loading of external plugins.
+This keeps ROS plugins from another Python installation out of the tests.
+
+The CLI currently provides version and help. Both run headlessly. For a core-only
+install, use `python -m pip install .`. The optional `gui` extra supplies PySide6,
+and `gui-test` supplies pytest-qt for future GUI tests. Run `deactivate` to exit
+the virtual environment.
