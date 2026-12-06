@@ -12,8 +12,10 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
     "ezdxf",
+    "jsonschema>=4.22",
     "numpy",
     "opencv-contrib-python-headless",
+    "referencing",
     "scikit-image",
     "scipy",
     "shapely",
@@ -21,15 +23,21 @@ dependencies = [
 
 [project.optional-dependencies]
 gui = ["PySide6"]
-dev = ["build", "jsonschema", "mypy", "pytest", "ruff"]
+dev = ["build", "mypy", "pytest", "ruff"]
 gui-test = ["pytest-qt"]
 
 [project.scripts]
 datumtrace = "datumtrace.cli:main"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
 namespaces = false
+
+[tool.setuptools.package-data]
+datumtrace = ["_contract_data/diagnostics.tsv", "_contract_data/schemas/*.schema.json"]
 
 [tool.ruff]
 target-version = "py311"

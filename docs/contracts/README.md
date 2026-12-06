@@ -21,3 +21,14 @@ Baseline: DatumTrace revision 1.3. This package refines the wire and application
 | 5 | Verify handoff behavior before the first downstream consumer integrates. | Run these conformance tests and the M0a package and facade checks. Record any missing runtime checks. |
 
 The full algorithms, UI transitions, physical qualification dataset and release packaging belong to later tickets. When a contract conflicts with an acceptance criterion, fix the contract and its examples through [the decision and traceability records](../specs/02-decisions.md) before implementing.
+
+## Runtime adapters
+
+Use `datumtrace.app.load_contract` for files and `decode_contract` for bytes,
+passing the expected `Slot`. `encode_contract` validates values and produces a
+canonical snapshot with bytes and a SHA-256 digest. Contract failures return
+typed diagnostics. The wheel includes the normative schemas and registry for
+offline use.
+
+Run the runtime checks alongside the specification fixtures with
+`python -m pytest -q docs/contracts/test_contracts.py docs/reference tests`.
