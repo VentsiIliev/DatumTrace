@@ -219,11 +219,54 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
     intrinsics.add_argument(
         "-o", "--out", required=True, type=Path, help="new calibration profile"
     )
+    plane = stages.add_parser("plane", help="fit an image-to-plane mapping")
+    plane.add_argument(
+        "--image", required=True, type=Path, help="original plane-board image"
+    )
+    plane.add_argument(
+        "--profile", required=True, type=Path, help="calibration profile to update"
+    )
+    plane.add_argument(
+        "--pose-id", required=True, help="identity of the current board and camera pose"
+    )
+    plane.add_argument(
+        "--board-plane-offset-mm",
+        required=True,
+        type=float,
+        help="measured signed offset of the board face from the panel plane",
+    )
+    verification = commands.add_parser(
+        "verify", help="measure an independent rectangular reference"
+    )
+    verification.add_argument(
+        "--image", required=True, type=Path, help="original reference image"
+    )
+    verification.add_argument(
+        "--reference",
+        required=True,
+        type=Path,
+        help="independently measured reference JSON",
+    )
+    verification.add_argument(
+        "--profile", required=True, type=Path, help="calibration profile to update"
+    )
+    verification.add_argument(
+        "--session-id", required=True, help="identity of the current capture session"
+    )
     args = parser.parse_args()
-    if args.command == "calibrate":
-        from datumtrace.calibration_cli import run_intrinsics
+    if args.command in ("calibrate", "verify"):
+        from datumtrace.calibration_cli import (
+            run_intrinsics,
+            run_plane,
+            run_verification,
+        )
 
-        status = write_diagnostics(run_intrinsics(args), sys.stderr)
+        operation = (
+            run_verification
+            if args.command == "verify"
+            else (run_intrinsics if args.stage == "intrinsics" else run_plane)
+        )
+        status = write_diagnostics(operation(args), sys.stderr)
         if status:
             raise SystemExit(status)
     if args.command == "diagnostics":

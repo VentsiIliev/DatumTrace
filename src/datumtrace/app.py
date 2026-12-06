@@ -5,9 +5,12 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from datumtrace.calibration import intrinsics
+from datumtrace.calibration import intrinsics, plane
+from datumtrace.calibration import reference as reference_calibration
 from datumtrace.calibration.charuco import Board
 from datumtrace.calibration.intrinsics import CalibrationResult, CancelCheck
+from datumtrace.calibration.plane import PlaneSetup
+from datumtrace.calibration.reference import Reference
 from datumtrace.capture import issuance
 from datumtrace.capture.model import Camera, CameraControls, Frame, Size, SourceCapture
 from datumtrace.capture.sources import read_file
@@ -76,7 +79,9 @@ __all__ = [
     "Failure",
     "Frame",
     "Ok",
+    "PlaneSetup",
     "RawPreviewStats",
+    "Reference",
     "ResolvedSettings",
     "Result",
     "Slot",
@@ -85,6 +90,7 @@ __all__ = [
     "WireDocument",
     "attest_file_capture",
     "calibrate_intrinsics",
+    "calibrate_plane",
     "calibration_digest",
     "capture_record",
     "check_capture_evidence",
@@ -105,6 +111,7 @@ __all__ = [
     "read_source",
     "resolve_cli_settings",
     "strict_json",
+    "verify_reference",
 ]
 
 
@@ -255,6 +262,47 @@ def calibrate_intrinsics(
             camera=camera,
             created_at=created_at,
             fixed_controls_confirmed=fixed_controls_confirmed,
+            cancel=cancel,
+        )
+    )
+    if isinstance(outcome, Failure):
+        return CalibrationResult("failed", None, outcome.diagnostics)
+    return outcome.value
+
+
+def calibrate_plane(
+    frame: Frame,
+    profile: WireDocument,
+    setup: PlaneSetup,
+    *,
+    cancel: CancelCheck | None = None,
+) -> CalibrationResult:
+    """Fit the plane of a declared setup and invalidate reference verification."""
+    outcome = contract_result(
+        lambda: plane.calibrate_plane(frame, profile, setup, cancel=cancel)
+    )
+    if isinstance(outcome, Failure):
+        return CalibrationResult("failed", None, outcome.diagnostics)
+    return outcome.value
+
+
+def verify_reference(
+    frame: Frame,
+    profile: WireDocument,
+    reference: Reference,
+    *,
+    session_id: str,
+    verified_at: datetime,
+    cancel: CancelCheck | None = None,
+) -> CalibrationResult:
+    """Verify an independent reference at the current calibrated pose."""
+    outcome = contract_result(
+        lambda: reference_calibration.verify_reference(
+            frame,
+            profile,
+            reference,
+            session_id=session_id,
+            verified_at=verified_at,
             cancel=cancel,
         )
     )

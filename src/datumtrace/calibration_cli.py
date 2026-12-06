@@ -117,7 +117,9 @@ def _aliases(output: Path, inputs: tuple[Path, ...]) -> bool:
     return False
 
 
-def _write_profile(path: Path, data: bytes) -> app.Diagnostic | None:
+def _write_profile(
+    path: Path, data: bytes, *, replace: bool = False
+) -> app.Diagnostic | None:
     committed = False
     try:
         with TemporaryDirectory(dir=path.parent) as stage_dir:
@@ -127,7 +129,10 @@ def _write_profile(path: Path, data: bytes) -> app.Diagnostic | None:
                 stream.flush()
                 os.fsync(stream.fileno())
             try:
-                os.link(staged, path)
+                if replace:
+                    os.replace(staged, path)
+                else:
+                    os.link(staged, path)
             except FileExistsError:
                 return app.diagnostic(
                     "DESTINATION_EXISTS", "project", artifact=str(path)
@@ -192,3 +197,67 @@ def run_intrinsics(args: Namespace) -> tuple[app.Diagnostic, ...]:
     if publication is not None:
         return (*fit.diagnostics, publication)
     return fit.diagnostics
+
+
+def _profile_inputs(
+    profile_path: Path,
+    image_path: Path,
+    *other_inputs: Path,
+) -> app.Result[tuple[Path, app.WireDocument, app.Frame]]:
+    try:
+        path = profile_path.resolve()
+        aliases = _aliases(path, (image_path, *other_inputs))
+    except (OSError, RuntimeError):
+        aliases = True
+    if aliases:
+        return app.Failure(
+            (app.diagnostic("INVALID_PATH", "cli", artifact=str(profile_path)),)
+        )
+
+    profile = app.load_contract(app.Slot.CALIBRATION, path)
+    if isinstance(profile, app.Failure):
+        return profile
+    frame = app.read_frame(
+        image_path, source_id=profile.value.as_dict()["camera"]["source_id"]
+    )
+    if isinstance(frame, app.Failure):
+        return frame
+    return app.Ok((path, profile.value, frame.value))
+
+
+def _update_profile(
+    path: Path, fit: app.CalibrationResult
+) -> tuple[app.Diagnostic, ...]:
+    if fit.profile is None:
+        return fit.diagnostics
+    publication = _write_profile(path, fit.profile.data, replace=True)
+    return fit.diagnostics if publication is None else (*fit.diagnostics, publication)
+
+
+def run_plane(args: Namespace) -> tuple[app.Diagnostic, ...]:
+    inputs = _profile_inputs(args.profile, args.image)
+    if isinstance(inputs, app.Failure):
+        return inputs.diagnostics
+    path, profile, frame = inputs.value
+    setup = app.PlaneSetup(args.pose_id, args.board_plane_offset_mm)
+    return _update_profile(path, app.calibrate_plane(frame, profile, setup))
+
+
+def run_verification(args: Namespace) -> tuple[app.Diagnostic, ...]:
+    reference = app.load_contract(app.Slot.REFERENCE, args.reference)
+    if isinstance(reference, app.Failure):
+        return reference.diagnostics
+    inputs = _profile_inputs(args.profile, args.image, args.reference)
+    if isinstance(inputs, app.Failure):
+        return inputs.diagnostics
+    path, profile, frame = inputs.value
+    fields = reference.value.as_dict()
+    fields.pop("schema")
+    fit = app.verify_reference(
+        frame,
+        profile,
+        app.Reference(**fields),
+        session_id=args.session_id,
+        verified_at=datetime.now(UTC),
+    )
+    return _update_profile(path, fit)

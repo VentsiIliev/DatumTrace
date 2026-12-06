@@ -85,3 +85,37 @@ or rejected views, and exactly five independent hold-out images. Use
 fixed. The command writes a schema-1 profile, including failed fit evidence when
 available. Plane mapping and reference verification remain unset. The runtime
 checks are in `tests/test_intrinsics.py`.
+
+## Image-to-plane calibration
+
+With passing intrinsics, capture the board at the measurement plane using the
+same camera setup. Supply the measured signed offset and the current pose ID.
+
+```bash
+datumtrace calibrate plane --image plane-board.png --profile calibration.json \
+  --pose-id mounted-rig-01 --board-plane-offset-mm 0
+```
+
+The example offset of zero applies when the board face is at the measurement
+plane. The command replaces the profile in place and clears prior reference
+verification when it records a plane fit or failed fit evidence. The hull uses
+only training inliers. Synthetic tests in `tests/test_plane.py` exercise the
+orientation, outlier handling, hold-out gates, and projective-domain checks
+from T1, T2, and T43.
+
+## Independent reference verification
+
+After passing intrinsics and plane fits, capture the independently measured
+rectangle on the clear panel in the same fixed setup. Verification starts
+with full-frame image support and applies the reference safety margin and
+calibrated hull.
+
+```bash
+datumtrace verify --image reference.png --reference reference.json \
+  --profile calibration.json --session-id fixed-setup-01
+```
+
+The command updates the calibration profile in place. It saves failed
+measurement evidence as well as successful verification. A failed
+verification blocks issuance for that setup. The synthetic runtime cases
+are in `tests/test_reference_verification.py`.
