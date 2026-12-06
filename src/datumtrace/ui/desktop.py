@@ -90,6 +90,9 @@ class CalibrationWizard(QDialog):
         worker: app.SingleWorker,
         revision: int,
         parent: QWidget | None = None,
+        *,
+        camera_device: Path | None = None,
+        camera_size: tuple[int, int] | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("DatumTrace calibration")
@@ -98,6 +101,9 @@ class CalibrationWizard(QDialog):
         self._store = store
         self._revision = revision
         self._stage = 0
+        self._camera_device = camera_device
+        self._camera_size = camera_size
+        self._camera: app.Camera | None = None
         self._profile: app.WireDocument | None = None
         self._verified_profile: app.WireDocument | None = None
         self._future: Future[app.JobOutcome[object]] | None = None
@@ -105,7 +111,7 @@ class CalibrationWizard(QDialog):
         self._on_success: Callable[[object], None] = lambda _value: None
         self._pages = QStackedWidget(self)
         self._stage_label = QLabel(self)
-        self._status = QLabel("Choose the imaging setup evidence to begin.", self)
+        self._status = QLabel(self)
         self._status.setWordWrap(True)
         self._status.setMinimumHeight(48)
         self._back = QPushButton("Back", self)
@@ -133,6 +139,12 @@ class CalibrationWizard(QDialog):
         self._poll.setInterval(50)
         self._poll.timeout.connect(self._poll_job)
         self._show_stage()
+        if camera_device is not None:
+            self._read_camera_setup()
+        else:
+            self._status.setText(
+                "Choose and start a camera in Capture first, or import a diagnostics report for offline calibration."
+            )
 
     def _page(self, heading: str, description: str) -> tuple[QWidget, QFormLayout]:
         page = QWidget(self)
@@ -158,9 +170,15 @@ class CalibrationWizard(QDialog):
     def _build_setup_page(self) -> None:
         _, form = self._page(
             "1 · Camera and setup",
-            "Load the diagnostics.json file from <code>datumtrace diagnostics</code> for the same camera and resolution used for your board photos. Confirm essential controls are fixed if a readback is unavailable.",
+            "Use the same camera and resolution for all calibration photos. Confirm essential controls are fixed if a readback is unavailable.",
         )
-        self._diagnostics_path = self._add_path(form, "Camera diagnostics JSON")
+        self._read_setup_button = QPushButton("Read camera again", self)
+        self._read_setup_button.clicked.connect(self._read_camera_setup)
+        self._import_setup_button = QPushButton("Import diagnostics report…", self)
+        self._import_setup_button.clicked.connect(self._import_camera_setup)
+        form.addRow(
+            "Camera", _button_row(self._read_setup_button, self._import_setup_button)
+        )
         self._fixed_controls = QCheckBox(
             "I confirmed essential unreadable controls are fixed", self
         )
@@ -242,6 +260,10 @@ class CalibrationWizard(QDialog):
             self._verified_profile is not None and self._future is None
         )
         self._next.setEnabled(self._future is None and self._verified_profile is None)
+        self._read_setup_button.setEnabled(
+            self._camera_device is not None and self._future is None
+        )
+        self._import_setup_button.setEnabled(self._future is None)
 
     def _previous(self) -> None:
         if self._stage:
@@ -268,21 +290,11 @@ class CalibrationWizard(QDialog):
         self._show_stage()
 
     def _load_setup(self) -> bool:
-        path_text = self._diagnostics_path.text().strip()
-        if not path_text:
+        if self._camera is None:
             self._status.setText(
-                "Choose diagnostics.json. Generate it with datumtrace diagnostics using the same camera and resolution as the board photos."
-            )
-            self._diagnostics_path.setFocus()
-            return False
-        result = app.load_camera_diagnostics(Path(path_text))
-        if isinstance(result, app.Failure):
-            self._status.setText(
-                "Could not load camera diagnostics. Choose the diagnostics.json file. "
-                + " ".join(item.message for item in result.diagnostics)
+                "Read the camera settings or import a diagnostics report before continuing."
             )
             return False
-        self._camera = result.value
         control_readbacks = asdict(self._camera.controls)
         readbacks = ", ".join(
             f"{name.replace('_', ' ')}: {value if value is not None else 'Unavailable'}"
@@ -297,7 +309,7 @@ class CalibrationWizard(QDialog):
         if automatic:
             self._status.setText(
                 f"Automatic controls are enabled ({', '.join(automatic)}). "
-                "Set them to manual and generate a fresh diagnostics.json before collecting board views."
+                "Set them to manual, then read the camera again before collecting board views."
             )
             return False
         if (
@@ -312,6 +324,51 @@ class CalibrationWizard(QDialog):
             f"Setup loaded: {self._camera.source_id} · {self._camera.image_size[0]} × {self._camera.image_size[1]} px"
         )
         return True
+
+    def _read_camera_setup(self) -> None:
+        device, size = self._camera_device, self._camera_size
+        if device is None or self._future is not None:
+            return
+        self._camera = None
+        self._fixed_controls.setChecked(False)
+        self._setup_summary.setText("Reading camera settings…")
+
+        def finish(result: app.Result[app.CameraDiagnostics]) -> None:
+            if isinstance(result, app.Failure):
+                self._setup_summary.setText("Readbacks unavailable.")
+                self._status.setText(
+                    " ".join(item.message for item in result.diagnostics)
+                    + " Stop any live preview and check the selected camera before retrying."
+                )
+                return
+            data = result.value
+            self._camera = app.Camera(
+                data.device, data.image_size, data.camera_controls, "same_k_bilinear_v1"
+            )
+            self._load_setup()
+
+        self._submit(
+            lambda _snapshot, _cancelled: app.diagnose_camera(
+                device, requested_size=size, clock=lambda: datetime.now(UTC)
+            ),
+            finish,
+        )
+
+    def _import_camera_setup(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import camera diagnostics", "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        self._camera = None
+        self._fixed_controls.setChecked(False)
+        result = app.load_camera_diagnostics(Path(path))
+        if isinstance(result, app.Failure):
+            self._setup_summary.setText("Readbacks unavailable.")
+            self._status.setText(" ".join(item.message for item in result.diagnostics))
+            return
+        self._camera = result.value
+        self._load_setup()
 
     def _image_paths(self, directory: QLineEdit) -> tuple[Path, ...]:
         extensions = {
@@ -380,9 +437,14 @@ class CalibrationWizard(QDialog):
         super().reject()
 
     def _run_intrinsics(self) -> None:
+        camera = self._camera
+        if camera is None:
+            self._status.setText(
+                "Return to Camera and setup and read the camera settings."
+            )
+            return
+        fixed_controls_confirmed = self._fixed_controls.isChecked()
         try:
-            if not hasattr(self, "_camera") and not self._load_setup():
-                return
             board_doc = app.load_contract(app.Slot.BOARD, Path(self._board_path.text()))
             if isinstance(board_doc, app.Failure):
                 raise ValueError(  # noqa: TRY004 - invalid calibration evidence
@@ -405,9 +467,9 @@ class CalibrationWizard(QDialog):
                 training,
                 holdout,
                 board,
-                camera=self._camera,
+                camera=camera,
                 created_at=datetime.now(UTC),
-                fixed_controls_confirmed=self._fixed_controls.isChecked(),
+                fixed_controls_confirmed=fixed_controls_confirmed,
                 cancel=cancelled.is_set,
             )
 
@@ -445,7 +507,7 @@ class CalibrationWizard(QDialog):
     def _read_frame(self, path: Path) -> app.Frame:
         if self._profile is not None:
             source_id = self._profile.as_dict()["camera"]["source_id"]
-        elif hasattr(self, "_camera"):
+        elif self._camera is not None:
             source_id = self._camera.source_id
         else:
             raise ValueError("Load camera setup before selecting captures.")
@@ -1129,8 +1191,22 @@ class MainWindow(QMainWindow):
                 self, "Open a project", "Create or open a project before calibration."
             )
             return
+        frame = self._source_frame
+        size: tuple[int, int] | None
+        if frame is not None and frame.source_kind == "camera":
+            path, size = frame.source_id, frame.image_size
+        else:
+            path = str(self._preferences.value("camera_device", ""))
+            width = cast(int, self._preferences.value("camera_width", 0, type=int))
+            height = cast(int, self._preferences.value("camera_height", 0, type=int))
+            size = (width, height) if width and height else None
         wizard = CalibrationWizard(
-            self._store, self._worker, self._store.snapshot().revision, self
+            self._store,
+            self._worker,
+            self._store.snapshot().revision,
+            self,
+            camera_device=Path(path) if path else None,
+            camera_size=size,
         )
         if wizard.exec() == QDialog.DialogCode.Accepted:
             self._refresh_project()

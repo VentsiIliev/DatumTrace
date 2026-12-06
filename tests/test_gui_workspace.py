@@ -69,32 +69,82 @@ def test_workspace_and_calibration_wizard_start_blocked_until_verified(
         window.close()
 
 
-def test_calibration_setup_explains_missing_diagnostics_and_loads_a_report(
-    qt_app: QApplication, tmp_path: Path
+def test_calibration_reads_configured_camera_and_gates_automatic_controls(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+    from time import monotonic
+
+    from PySide6.QtTest import QTest
+
+    from datumtrace import app
+
+    store = ProjectStore.create(tmp_path / "project", created_at=datetime.now(UTC))
+    device = Path("/dev/v4l/by-path/rig")
+    controls = app.CameraControls(None, True, 40, False, 4, 4500, False)
+    readbacks = app.CameraDiagnostics(
+        str(device), (), (640, 480), (640, 480), "YUYV", (), controls, None, None
+    )
+    calls = []
+
+    def read(device_path, *, requested_size, clock):
+        calls.append((device_path, requested_size, clock().tzinfo))
+        return app.Ok(readbacks)
+
+    def wait_for_read():
+        deadline = monotonic() + 3
+        while wizard._future is not None and monotonic() < deadline:
+            QTest.qWait(20)
+        assert wizard._future is None
+
+    monkeypatch.setattr(app, "diagnose_camera", read)
+    worker = SingleWorker()
+    wizard = CalibrationWizard(
+        store, worker, 0, camera_device=device, camera_size=(640, 480)
+    )
+    try:
+        wait_for_read()
+        assert calls == [(device, (640, 480), UTC)]
+        assert "Automatic controls are enabled (focus)" in wizard._status.text()
+        wizard._advance()
+        assert wizard._stage == 0
+        readbacks = replace(
+            readbacks, camera_controls=replace(controls, focus_auto=False)
+        )
+        wizard._read_setup_button.click()
+        wait_for_read()
+        assert len(calls) == 2
+        assert "Confirm fixed operation" in wizard._status.text()
+        wizard._fixed_controls.setChecked(True)
+        wizard._advance()
+        assert wizard._stage == 1
+    finally:
+        wizard.close()
+        worker.close()
+
+
+def test_calibration_setup_imports_offline_report(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = ProjectStore.create(tmp_path / "project", created_at=datetime.now(UTC))
     worker = SingleWorker()
     wizard = CalibrationWizard(store, worker, revision=0)
     report = tmp_path / "diagnostics.json"
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *_: (str(report), "JSON")
+    )
     try:
-        wizard._diagnostics_path.setText("   ")
-        wizard._advance()
-        assert wizard._stage == 0
-        assert wizard._status.text().startswith("Choose diagnostics.json.")
-
-        wizard._diagnostics_path.setText(str(tmp_path))
-        wizard._advance()
-        assert wizard._stage == 0
-        assert "Choose the diagnostics.json file" in wizard._status.text()
-
-        report.write_text("[]", encoding="utf-8")
-        wizard._diagnostics_path.setText(str(report))
         wizard._advance()
         assert wizard._stage == 0
         assert (
+            "Read the camera settings or import a diagnostics report"
+            in wizard._status.text()
+        )
+        report.write_text("[]", encoding="utf-8")
+        wizard._import_setup_button.click()
+        assert (
             "Expected a DatumTrace camera diagnostics report" in wizard._status.text()
         )
-
         report.write_text(
             json.dumps(
                 {
@@ -102,7 +152,7 @@ def test_calibration_setup_explains_missing_diagnostics_and_loads_a_report(
                     "device": "/dev/video0",
                     "image_size": [640, 480],
                     "camera_controls": {
-                        "focus": None,
+                        "focus": 450,
                         "focus_auto": False,
                         "exposure": 40,
                         "exposure_auto": False,
@@ -114,21 +164,9 @@ def test_calibration_setup_explains_missing_diagnostics_and_loads_a_report(
             ),
             encoding="utf-8",
         )
-        wizard._advance()
-        assert wizard._stage == 0
-        assert "Confirm fixed operation" in wizard._status.text()
-        wizard._fixed_controls.setChecked(True)
-        automatic_report = json.loads(report.read_text(encoding="utf-8"))
-        automatic_report["camera_controls"]["focus_auto"] = True
-        original_report = report.read_bytes()
-        report.write_text(json.dumps(automatic_report), encoding="utf-8")
-        wizard._advance()
-        assert wizard._stage == 0
-        assert "Automatic controls are enabled (focus)" in wizard._status.text()
-        report.write_bytes(original_report)
+        wizard._import_setup_button.click()
         wizard._advance()
         assert wizard._stage == 1
-        assert wizard._camera.image_size == (640, 480)
     finally:
         wizard.close()
         worker.close()

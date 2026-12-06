@@ -55,7 +55,7 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 
 ## Wizard steps
 
-1. **Camera and setup.** Select device/mode and show effective readbacks. Continue only on supported session configuration and explicit fixed-control confirmation where required.
+1. **Camera and setup.** Read the device and mode of the current camera capture, or use the saved camera configuration. Show effective readbacks and allow a fresh read after changes or report import for offline setup. Continue only on supported session configuration and explicit fixed-control confirmation where required.
 2. **Board views.** Show separate training/hold-out counts, accepted/rejected reasons, coverage grid and replacements. Freeze hold-out assignment before fitting.
 3. **Intrinsics review.** Display aggregate training/hold-out RMS and gate status. Failed fit shows evidence and returns to collection.
 4. **Plane mapping.** Capture board frame, show accepted corners, withheld corners, hull and residuals. Record board-plane offset and pose. A pose change invalidates the appropriate selection.

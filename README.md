@@ -56,18 +56,10 @@ negotiated size and pixel format, UTC receipt time, SHA-256, and an acquisition
 session ID shared by shots until the stream closes. Verified metric work still
 requires the calibration and reference checks. See [Calibration](docs/specs/05-calibration.md).
 
-To start the calibration wizard, stop the live preview and generate a diagnostics
-report using the same device path and resolution as the board photos. For example,
-with a 640 × 480 capture mode and `/dev/video0`:
-
-```bash
-datumtrace diagnostics --device /dev/video0 --width 640 --height 480 \
-  --out "data/local/calibration-diagnostics-$(date -u +%Y%m%dT%H%M%S)"
-```
-
-In **Calibrate → Camera and setup**, browse to `diagnostics.json` inside that
-output directory. The wizard uses the report's negotiated mode and control
-readbacks to check the setup before processing the training and hold-out images.
+Close the live preview and choose **Calibrate**. The wizard reads the camera and
+resolution of the current desktop capture, or uses the last configured camera
+when no camera capture is active. Use **Read camera again** after adjusting its
+controls. **Import diagnostics report…** is available for offline calibration.
 
 ## DXF review
 
