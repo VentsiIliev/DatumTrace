@@ -39,6 +39,7 @@ from datumtrace import app
 from datumtrace.calibration.charuco import Board
 from datumtrace.project.generation import ProjectStore
 from datumtrace.project.wire import Slot, encode_document, read_document
+from datumtrace.ui.camera_dialog import CameraDialog
 from datumtrace.ui.export_dialog import ExportDialog
 from datumtrace.ui.work_area_editor import WorkAreaEditor
 
@@ -756,11 +757,14 @@ class MainWindow(QMainWindow):
             self._store = ProjectStore.open(path)
             self._reset_project_worker()
             self._refresh_project()
-            source_path = self._store.snapshot().asset_path("source_path")
-            if source_path is not None:
-                source = app.read_source(source_path, source_id="project-source")
-                if isinstance(source, app.Ok):
-                    self._show_source(source.value.frame, source.value.encoded_source)
+            source = app.load_project_source(self._store.snapshot())
+            if isinstance(source, app.Failure):
+                self._status.setText(
+                    "Could not load the project source: "
+                    + " ".join(item.message for item in source.diagnostics)
+                )
+            elif source.value is not None:
+                self._show_source(source.value.frame, source.value.encoded_source)
         except (OSError, ValueError, app.ContractError) as error:
             QMessageBox.critical(self, "Could not open project", str(error))
             self._store = None
@@ -940,11 +944,23 @@ class MainWindow(QMainWindow):
             )
 
     def _capture(self) -> None:
-        QMessageBox.information(
+        dialog = CameraDialog(
+            self._worker,
+            self._store,
+            self._preferences,
+            self._camera_capture_saved,
+            self._edit_work_area,
             self,
-            "Camera capture",
-            "Camera integration and capture diagnostics are handled in a later work package. No camera was opened.",
         )
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _camera_capture_saved(
+        self, snapshot: app.ProjectSnapshot, source: app.SourceCapture
+    ) -> None:
+        self._worker.advance_revision(snapshot.revision)
+        self._refresh_project()
+        self._show_source(source.frame, source.encoded_source)
 
     def _edit_work_area(self) -> None:
         if (
@@ -983,7 +999,8 @@ class MainWindow(QMainWindow):
         binding: tuple[app.Digest, str] | None = None
         image_is_undistorted = False
         profile_path = snapshot.asset_path("profile_path")
-        if profile_path is not None:
+        # A raw camera acquisition has no verified setup record in this workflow.
+        if profile_path is not None and self._source_frame.source_kind != "camera":
             try:
                 profile = read_document(Slot.CALIBRATION, profile_path)
                 preview = app.undistorted_preview(self._source_frame, profile)
@@ -1024,7 +1041,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Calibration needed to edit this selection",
-                "The saved Work Area uses undistorted coordinates. Load its compatible calibration before editing it.",
+                "The saved Work Area uses undistorted coordinates. Use a source from its verified imaging setup to edit it.",
             )
             current = None
         editor = WorkAreaEditor(

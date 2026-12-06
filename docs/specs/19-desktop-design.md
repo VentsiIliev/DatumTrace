@@ -16,6 +16,15 @@ Use logical Qt coordinates. At 1280 × 820, place a top command bar and a bottom
 | Export dialog | Path and Browse, target and origin, topology and geometry summary, diagnostics, review action, Cancel and Export. Show explicit overwrite confirmation before submit. |
 | Capture diagnostics | Device, mode, actual readbacks, known/unknown control labels, image preview, uniformity and clipping observations, Capture original, Work Area and Close. Display unknown values as “Unavailable”. |
 
+The workspace **Capture** dialog supports raw live preview and project acquisition.
+Camera I/O and PNG encoding run on the serial workspace worker with at most one
+pending frame operation. The operator explicitly starts the selected device and
+can preview before opening a project. With a project open, repeated captures
+share one acquisition session until Stop or Close. Each shot commits a new source
+generation and invalidates derived rings, reports, and review. Work Area editing
+inside the dialog uses the last saved frame and pauses preview updates until the
+editor closes. Use CLI diagnostics for detailed control readbacks and uniformity.
+
 Use the host's default UI font, a monospaced font for coordinates and hashes and a minimum 13 px logical base size on the reference layout. Provide neutral light and dark palettes. In both themes use distinct foreground, panel, selected, warning, error and stale states. All interactive controls have text labels or accessible names. Keep text contrast ≥4.5:1 and indicate warning, error and stale status with text as well as color. Preserve focus on the initiating control unless a dialog opens; return focus when it closes. Use native dialogs for opening/saving when supported.
 
 ## Viewports and Work Area

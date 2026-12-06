@@ -23,11 +23,11 @@ These commands clear inherited Python paths for pip, pytest, and the build.
 The pytest command also disables automatic loading of external plugins.
 This keeps ROS plugins from another Python installation out of the tests.
 
-The CLI currently provides version and help. Both run headlessly. For a core-only
-install, use `python -m pip install .`. The optional `gui` extra supplies PySide6,
+The CLI can run headlessly. For a core-only install, use `python -m pip install .`.
+The optional `gui` extra supplies PySide6,
 and `gui-test` supplies pytest-qt. Start the optional desktop with
 `datumtrace gui`; open a project with `datumtrace gui --project PATH`. The
-workspace supports project creation/opening, original image import, a Work Area
+workspace supports project creation/opening, camera preview and capture, original image import, a Work Area
 editor with an undistorted view when calibration permits, and the five-stage
 calibration wizard. Work Area drafts are committed as unbound project
 selections unless the operator confirms the verified imaging setup; unbound
@@ -35,11 +35,33 @@ selections remain blocked for metric detection. The wizard reads diagnostic
 and image evidence without opening a camera and saves a verified calibration
 profile into the active project.
 
+## Live camera
+
+Run `datumtrace gui` with the `gui` extra installed. Choose **Capture**, enter
+the camera's V4L2 path, and click **Start camera**. Use `v4l2-ctl --list-devices`
+or `ls /dev/v4l/by-path/` to identify the camera. Leave both size fields at
+**Default** to use the driver mode, or set both to request a specific resolution.
+The dialog shows the negotiated mode and remembers the device and requested size.
+
+You can preview with no project open. To save images, choose **New project** and
+select an empty folder, or choose **Open project** and select an existing project
+folder before opening the camera dialog. Each click on **Capture** saves a lossless,
+full-resolution PNG as the current source and retains earlier originals in the
+project's generation folders. Use **Work Area…** after a capture to edit over the
+saved frame. Live preview resumes when the editor closes.
+
+Desktop captures are raw evidence. The adjacent `camera.json` records the device,
+negotiated size and pixel format, UTC receipt time, SHA-256, and an acquisition
+session ID shared by shots until the stream closes. Verified metric work still
+requires the calibration and reference checks. See [Calibration](docs/specs/05-calibration.md).
+
+## DXF review
+
 Use **Export…** to review a project's current measured rings, or choose
 **File → Review archived rings…** to review a standalone rings file without a
 camera. To try the standalone flow, open `docs/contracts/fixtures/synthetic_rings.json`,
 choose a DXF and JSON report destination, and enable unverified export. Inspect
 the overlay and geometry summary, accept the current candidate, and choose
 **Export DXF**. Changing the target or origin requires a new review. The
-desktop Capture, Detect and Optimize actions are placeholders. Run
+desktop Detect and Optimize actions are placeholders. Run
 `deactivate` to exit the virtual environment.

@@ -4,17 +4,18 @@ import re
 import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from subprocess import TimeoutExpired, run
 from typing import Protocol, TypeAlias
+from uuid import uuid4
 
 import cv2
 import numpy as np
 from numpy.typing import NDArray
 
 from datumtrace.capture.model import CameraControls, Size, SourceCapture
-from datumtrace.capture.sources import snapshot_camera
+from datumtrace.capture.sources import grayscale8, snapshot_camera
 from datumtrace.capture.stats import RawPreviewStats, raw_preview_stats
 from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
 
@@ -226,6 +227,96 @@ class _OpenCVStream:
         self._camera.release()
 
 
+def _negotiate(
+    camera: CameraStream, device: Path, requested_size: Size | None, capture: bool
+) -> tuple[Size, str | None]:
+    if not camera.isOpened():
+        raise _unavailable(device, "Could not open the V4L2 capture device.")
+    properties = camera.get_properties()
+    if properties.get("backend_name") != "V4L2":
+        raise _unavailable(device, "The camera stream did not use the V4L2 backend.")
+    size = _size(properties, device)
+    if requested_size is not None and size != requested_size:
+        raise _unavailable(
+            device, f"The camera negotiated {size}, requested {requested_size}."
+        )
+    pixel_format = _fourcc(properties.get("fourcc"))
+    if capture and pixel_format not in _RAW_FORMATS:
+        raise _unavailable(device, "Could not negotiate an uncompressed camera mode.")
+    return size, pixel_format
+
+
+def _read_pixels(
+    camera: CameraStream, device: Path, size: Size
+) -> NDArray[np.integer | np.floating]:
+    pixels = camera.capture()
+    if pixels is None or pixels.shape[:2] != (size[1], size[0]):
+        raise _unavailable(device, "The read failed or the frame size changed.")
+    return pixels
+
+
+@dataclass(frozen=True, slots=True)
+class CameraPreview:
+    image_size: Size
+    gray8: bytes
+
+
+class LiveCamera:
+    """One acquisition session. Open, read and close on the same worker."""
+
+    def __init__(
+        self,
+        device: Path,
+        requested_size: Size | None,
+        open_camera: CameraFactory | None,
+    ) -> None:
+        node = _device_path(device)
+        factory = _OpenCVStream if open_camera is None else open_camera
+        try:
+            camera = factory(node, requested_size, True)
+            try:
+                self.image_size, self.pixel_format = _negotiate(
+                    camera, device, requested_size, True
+                )
+            except BaseException:
+                camera.close()
+                raise
+        except (cv2.error, OSError) as error:
+            raise _unavailable(
+                device, "Could not open the V4L2 capture device."
+            ) from error
+        self.device = device
+        self.session_id = uuid4().hex
+        self._camera: CameraStream | None = camera
+
+    def _read(self) -> NDArray[np.integer | np.floating]:
+        if self._camera is None:
+            raise _unavailable(self.device, "The camera session is closed.")
+        return _read_pixels(self._camera, self.device, self.image_size)
+
+    def preview(self) -> CameraPreview:
+        try:
+            return CameraPreview(self.image_size, grayscale8(self._read()).tobytes())
+        except (cv2.error, OSError, ValueError) as error:
+            raise _unavailable(
+                self.device, "Could not read the camera preview."
+            ) from error
+
+    def capture(self) -> SourceCapture:
+        try:
+            pixels = self._read()
+            return snapshot_camera(
+                pixels, source_id=str(self.device), captured_at=datetime.now(UTC)
+            )
+        except (cv2.error, OSError) as error:
+            raise _unavailable(self.device, "Could not read a camera image.") from error
+
+    def close(self) -> None:
+        if self._camera is not None:
+            camera, self._camera = self._camera, None
+            camera.close()
+
+
 def inspect_camera(
     device: Path,
     *,
@@ -239,30 +330,10 @@ def inspect_camera(
     try:
         camera = factory(node, requested_size, capture)
         try:
-            if not camera.isOpened():
-                raise _unavailable(device, "Could not open the V4L2 capture device.")
-            properties = camera.get_properties()
-            if properties.get("backend_name") != "V4L2":
-                raise _unavailable(
-                    device, "The camera stream did not use the V4L2 backend."
-                )
-            size = _size(properties, device)
-            if requested_size is not None and size != requested_size:
-                raise _unavailable(
-                    device, f"The camera negotiated {size}, requested {requested_size}."
-                )
-            pixel_format = _fourcc(properties.get("fourcc"))
+            size, pixel_format = _negotiate(camera, device, requested_size, capture)
             snapshot = None
             if capture:
-                if pixel_format not in _RAW_FORMATS:
-                    raise _unavailable(
-                        device, "Could not negotiate an uncompressed camera mode."
-                    )
-                pixels = camera.capture()
-                if pixels is None or pixels.shape[:2] != (size[1], size[0]):
-                    raise _unavailable(
-                        device, "The read failed or the frame size changed."
-                    )
+                pixels = _read_pixels(camera, device, size)
                 acquired_at = clock()
                 if acquired_at.utcoffset() is None:
                     raise ValueError(

@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -21,8 +22,10 @@ from datumtrace.capture.stats import RawPreviewStats, raw_preview_stats
 from datumtrace.capture.v4l2 import (
     CameraDiagnostics,
     CameraFactory,
+    CameraPreview,
     CameraStream,
     ControlReadback,
+    LiveCamera,
     inspect_camera,
 )
 from datumtrace.diagnostics import (
@@ -98,6 +101,7 @@ from datumtrace.project.wire import (
     canonical_digest,
     decode_document,
     encode_document,
+    parse_timestamp,
     raw_digest,
     read_document,
     strict_json,
@@ -135,6 +139,7 @@ __all__ = [
     "CameraControls",
     "CameraDiagnostics",
     "CameraFactory",
+    "CameraPreview",
     "CameraStream",
     "CancelCheck",
     "Candidate",
@@ -157,6 +162,7 @@ __all__ = [
     "JobOutcome",
     "JobToken",
     "Line",
+    "LiveCamera",
     "MetricRing",
     "Ok",
     "PixelAnalysis",
@@ -204,6 +210,8 @@ __all__ = [
     "load_contract",
     "load_project_review",
     "load_project_settings",
+    "load_project_source",
+    "open_live_camera",
     "order_diagnostics",
     "preview_baseline",
     "protect_export_paths",
@@ -217,6 +225,7 @@ __all__ = [
     "reconstruction_settings",
     "resolve_cli_settings",
     "resolve_work_area",
+    "save_live_capture",
     "strict_json",
     "undistorted_preview",
     "verify_reference",
@@ -719,6 +728,110 @@ def diagnose_camera(
         return result
     inspection, details = result.value
     return Ok(inspection, details)
+
+
+def open_live_camera(
+    device: Path,
+    *,
+    requested_size: Size | None = None,
+    open_camera: CameraFactory | None = None,
+) -> Result[LiveCamera]:
+    if requested_size is not None and (
+        len(requested_size) != 2
+        or any(type(value) is not int or value <= 0 for value in requested_size)
+    ):
+        return Failure(
+            (
+                diagnostic(
+                    "INVALID_ARGUMENT",
+                    "cli",
+                    "Expected a positive width and height.",
+                ),
+            )
+        )
+    return contract_result(lambda: LiveCamera(device, requested_size, open_camera))
+
+
+def save_live_capture(
+    camera: LiveCamera, store: ProjectStore, *, revision: int
+) -> Result[tuple[ProjectSnapshot, SourceCapture]]:
+    result = contract_result(camera.capture)
+    if isinstance(result, Failure):
+        return result
+    source = result.value
+    frame = source.frame
+    assert frame.captured_at is not None
+    metadata = canonical_bytes(
+        {
+            "captured_at": frame.captured_at.isoformat().replace("+00:00", "Z"),
+            "source_id": frame.source_id,
+            "session_id": camera.session_id,
+            "image_size": list(frame.image_size),
+            "image_sha256": frame.image_sha256,
+            "pixel_format": camera.pixel_format,
+        }
+    )
+    committed = store.commit(
+        expected_revision=revision,
+        assets={
+            "source_path": source.encoded_source,
+            "capture_path": None,
+            "rings_path": None,
+            "report_path": None,
+        },
+        camera_metadata=metadata,
+    )
+    if isinstance(committed, Failure):
+        return committed
+    return Ok((committed.value, source))
+
+
+def load_project_source(snapshot: ProjectSnapshot) -> Result[SourceCapture | None]:
+    """Restore the current source, including raw camera provenance when present."""
+
+    def load() -> SourceCapture | None:
+        path = snapshot.asset_path("source_path")
+        if path is None:
+            return None
+        source = read_file(path, source_id="project-source")
+        metadata_path = snapshot.camera_metadata_path()
+        if metadata_path is None:
+            return source
+        try:
+            metadata = strict_json(metadata_path.read_bytes())
+            if not isinstance(metadata, dict):
+                raise TypeError("Expected a camera metadata object.")
+            source_id = metadata["source_id"]
+            if (
+                not isinstance(source_id, str)
+                or not source_id
+                or metadata["image_sha256"] != source.frame.image_sha256
+                or metadata["image_size"] != list(source.frame.image_size)
+            ):
+                raise ValueError(
+                    "Camera metadata does not identify the original image."
+                )
+            acquired = parse_timestamp(metadata["captured_at"])
+        except (OSError, KeyError, TypeError, ValueError, ContractError) as error:
+            raise ContractError(
+                diagnostic(
+                    "ARTIFACT_MISMATCH",
+                    "project",
+                    str(error),
+                    artifact=str(metadata_path),
+                )
+            ) from error
+        return SourceCapture(
+            replace(
+                source.frame,
+                source_kind="camera",
+                source_id=source_id,
+                captured_at=acquired,
+            ),
+            source.encoded_source,
+        )
+
+    return contract_result(load)
 
 
 def calibrate_intrinsics(

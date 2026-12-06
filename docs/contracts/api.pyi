@@ -1,6 +1,6 @@
 """Normative Python 3.11 interface sketch for the future datumtrace.app facade."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -106,6 +106,7 @@ class ProjectSnapshot:
     revision: int
     manifest: WireDocument
     def asset_path(self, field: str) -> Path | None: ...
+    def camera_metadata_path(self) -> Path | None: ...
 
 @dataclass(frozen=True, slots=True)
 class RevisionGuard:
@@ -126,6 +127,7 @@ class ProjectStore:
         expected_revision: int,
         assets: dict[str, bytes | None] | None = None,
         review_sha256: str | None = None,
+        camera_metadata: bytes | None = None,
     ) -> Result[ProjectSnapshot]: ...
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +198,32 @@ class Frame:
     source_id: str
     image_sha256: Digest
     captured_at: datetime | None
+
+@dataclass(frozen=True, slots=True)
+class SourceCapture:
+    frame: Frame
+    encoded_source: bytes
+
+@dataclass(frozen=True, slots=True)
+class CameraPreview:
+    image_size: Size
+    gray8: bytes
+
+class CameraStream(Protocol):
+    def isOpened(self) -> bool: ...
+    def get_properties(self) -> Mapping[str, object]: ...
+    def capture(self) -> NDArray[np.integer | np.floating] | None: ...
+    def close(self) -> None: ...
+
+CameraFactory: TypeAlias = Callable[[Path, Size | None, bool], CameraStream]
+
+class LiveCamera:
+    device: Path
+    image_size: Size
+    pixel_format: str | None
+    session_id: str
+    def preview(self) -> CameraPreview: ...
+    def close(self) -> None: ...
 
 @dataclass(frozen=True, slots=True)
 class CameraControls:
@@ -604,6 +632,16 @@ class ExportResult:
     diagnostics: tuple[Diagnostic, ...]
 
 def read_frame(path: Path, *, source_id: str) -> Result[Frame]: ...
+def open_live_camera(
+    device: Path,
+    *,
+    requested_size: Size | None = None,
+    open_camera: CameraFactory | None = None,
+) -> Result[LiveCamera]: ...
+def save_live_capture(
+    camera: LiveCamera, store: ProjectStore, *, revision: int
+) -> Result[tuple[ProjectSnapshot, SourceCapture]]: ...
+def load_project_source(snapshot: ProjectSnapshot) -> Result[SourceCapture | None]: ...
 def attest_file_capture(
     frame: Frame,
     profile: CalibrationProfile,

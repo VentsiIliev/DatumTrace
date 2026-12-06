@@ -47,6 +47,14 @@ class ProjectSnapshot:
         value = self.manifest.as_dict()[field]
         return None if value is None else _confined_path(self.root, value)
 
+    def camera_metadata_path(self) -> Path | None:
+        value = self.manifest.as_dict()["source_path"]
+        if value is None or PurePosixPath(value).name != "source.png":
+            return None
+        return _confined_path(
+            self.root, str(PurePosixPath(value).with_name("camera.json"))
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class RevisionGuard:
@@ -148,10 +156,13 @@ class ProjectStore:
         expected_revision: int,
         assets: Mapping[str, bytes | None] | None = None,
         review_sha256: str | None = None,
+        camera_metadata: bytes | None = None,
     ) -> Result[ProjectSnapshot]:
         """Commit new immutable asset bytes and switch the manifest atomically."""
         assets = {} if assets is None else assets
-        if set(assets) - _ASSET_FIELDS:
+        if set(assets) - _ASSET_FIELDS or (
+            camera_metadata is not None and not assets.get("source_path")
+        ):
             return Failure((diagnostic("INVALID_SCHEMA", "project"),))
         try:
             with self.lock_path.open("a+b") as lock_stream:
@@ -176,13 +187,23 @@ class ProjectStore:
                             if data is None:
                                 updates[field] = None
                                 continue
-                            name = f"{field.removesuffix('_path')}.bin"
+                            name = (
+                                "source.png"
+                                if field == "source_path"
+                                and camera_metadata is not None
+                                else f"{field.removesuffix('_path')}.bin"
+                            )
                             path = stage / name
                             with path.open("xb") as stream:
                                 stream.write(data)
                                 stream.flush()
                                 os.fsync(stream.fileno())
                             updates[field] = f"generations/{next_revision:08d}/{name}"
+                        if camera_metadata is not None:
+                            with (stage / "camera.json").open("xb") as stream:
+                                stream.write(camera_metadata)
+                                stream.flush()
+                                os.fsync(stream.fileno())
                         _fsync_directory(stage)
                         os.rename(stage, final)
                         _fsync_directory(generation_root)

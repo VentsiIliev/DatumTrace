@@ -13,7 +13,7 @@ from datumtrace.diagnostics import ContractError, DiagnosticCode, diagnostic
 from datumtrace.project.wire import raw_digest
 
 
-def _gray8(
+def grayscale8(
     image: NDArray[np.integer | np.floating],
 ) -> NDArray[np.integer | np.floating]:
     if image.size == 0 or image.dtype != np.uint8:
@@ -36,7 +36,7 @@ def _snapshot(
     source_id: str,
     captured_at: datetime | None,
 ) -> SourceCapture:
-    gray = _gray8(image)
+    gray = grayscale8(image)
     height, width = gray.shape
     return SourceCapture(
         Frame(

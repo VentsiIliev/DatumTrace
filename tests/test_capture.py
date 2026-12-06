@@ -432,3 +432,65 @@ def test_cli_accepts_a_camera_factory_with_an_existing_stream_interface(
     cli.main(open_camera=factory)
     assert fake_camera.released
     assert (output / "capture.png").is_file()
+
+
+def test_live_camera_saves_repeated_raw_captures_in_one_session(fake_camera, tmp_path):
+    store = app.ProjectStore.create(tmp_path, created_at=CAPTURED_AT)
+    store.commit(expected_revision=0, assets={"rings_path": b"old"})
+    opened = app.open_live_camera(
+        Path("/dev/v4l/by-path/fixture"), requested_size=(4, 2)
+    )
+    assert isinstance(opened, app.Ok)
+    camera = opened.value
+    try:
+        assert camera.preview() == app.CameraPreview((4, 2), bytes([240] * 8))
+        first = app.save_live_capture(camera, store, revision=1)
+        assert isinstance(first, app.Ok)
+        first_snapshot, first_source = first.value
+        first_image = first_snapshot.asset_path("source_path")
+        assert first_image.name == "source.png"
+        assert first_snapshot.asset_path("rings_path") is None
+        assert first_snapshot.asset_path("capture_path") is None
+
+        fake_camera.pixels[:] = 70
+        second = app.save_live_capture(camera, store, revision=2)
+        assert isinstance(second, app.Ok)
+        second_snapshot, second_source = second.value
+        assert first_image.read_bytes() == first_source.encoded_source
+        assert (
+            second_snapshot.asset_path("source_path").read_bytes()
+            == second_source.encoded_source
+        )
+        first_metadata = json.loads(first_snapshot.camera_metadata_path().read_bytes())
+        second_metadata = json.loads(
+            second_snapshot.camera_metadata_path().read_bytes()
+        )
+        assert (
+            first_metadata["session_id"]
+            == second_metadata["session_id"]
+            == camera.session_id
+        )
+        assert (
+            first_metadata["image_sha256"]
+            == sha256(first_image.read_bytes()).hexdigest()
+        )
+        assert first_metadata["captured_at"].endswith("Z")
+        assert first_metadata["captured_at"] <= second_metadata["captured_at"]
+        assert app.load_project_source(store.snapshot()) == app.Ok(second_source)
+        obsolete = app.save_live_capture(camera, store, revision=2)
+        assert isinstance(obsolete, app.Failure)
+        assert obsolete.diagnostics[0].code == "OBSOLETE_REVISION"
+        assert store.snapshot().revision == 3
+        second_snapshot.camera_metadata_path().write_text("{}", encoding="utf-8")
+        tampered = app.load_project_source(store.snapshot())
+        assert isinstance(tampered, app.Failure)
+        assert tampered.diagnostics[0].code == "ARTIFACT_MISMATCH"
+    finally:
+        camera.close()
+    assert fake_camera.released
+    reopened = app.open_live_camera(Path("/dev/v4l/by-path/fixture"))
+    assert isinstance(reopened, app.Ok)
+    try:
+        assert reopened.value.session_id != camera.session_id
+    finally:
+        reopened.value.close()

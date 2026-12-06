@@ -119,3 +119,118 @@ def test_import_commits_source_and_clears_derived_project_assets(
             assert snapshot.asset_path(field) is None
     finally:
         window.close()
+
+
+def test_camera_dialog_previews_saves_freezes_and_releases(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from threading import get_ident
+    from time import monotonic
+
+    from PySide6.QtTest import QTest
+
+    from datumtrace import app
+    from datumtrace.capture import v4l2
+    from datumtrace.ui.camera_dialog import CameraDialog
+
+    class Stream:
+        def __init__(self) -> None:
+            self.thread_id = get_ident()
+            self.read_count = 0
+            self.closed = False
+
+        def isOpened(self) -> bool:
+            return True
+
+        def get_properties(self) -> dict[str, object]:
+            return {
+                "width": 20,
+                "height": 16,
+                "fourcc": int.from_bytes(b"YUYV", "little"),
+                "backend_name": "V4L2",
+            }
+
+        def capture(self):
+            assert get_ident() == self.thread_id != main_thread
+            self.read_count += 1
+            return np.full((16, 20, 3), self.read_count % 256, np.uint8)
+
+        def close(self) -> None:
+            assert get_ident() == self.thread_id
+            self.closed = True
+
+    def until(condition):
+        deadline = monotonic() + 3
+        while not condition() and monotonic() < deadline:
+            QTest.qWait(15)
+        assert condition()
+
+    main_thread = get_ident()
+    streams: list[Stream] = []
+
+    def open_stream(*_args) -> Stream:
+        stream = Stream()
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(v4l2, "_device_path", lambda device: device)
+    monkeypatch.setattr(v4l2, "_OpenCVStream", open_stream)
+    preferences = QSettings(str(tmp_path / "camera.ini"), QSettings.Format.IniFormat)
+    root = tmp_path / "project"
+    store = ProjectStore.create(root, created_at=datetime.now(UTC))
+    window = MainWindow(root)
+    frozen_counts: list[int] = []
+
+    def edit() -> None:
+        assert window._source_frame is not None
+        reads = streams[-1].read_count
+        QTest.qWait(110)
+        assert streams[-1].read_count == reads
+        frozen_counts.append(reads)
+
+    dialog = CameraDialog(
+        window._worker, store, preferences, window._camera_capture_saved, edit
+    )
+    preview_only = CameraDialog(
+        window._worker, None, preferences, lambda *_: None, lambda: None
+    )
+    try:
+        preview_only.show()
+        preview_only.connect_button.click()
+        until(
+            lambda: (
+                streams
+                and streams[0].read_count > 1
+                and preview_only.preview.pixmap() is not None
+            )
+        )
+        assert not preview_only.capture_button.isEnabled()
+        preview_only.close()
+        until(lambda: not preview_only.isVisible() and streams[0].closed)
+
+        dialog.show()
+        dialog.device.setText("/dev/v4l/by-path/fixture")
+        dialog.connect_button.click()
+        until(dialog.capture_button.isEnabled)
+        assert dialog.preview.pixmap() is not None
+        assert len(streams) == 2
+        dialog.capture_button.click()
+        until(lambda: window._worker.revision == 1)
+        assert window._source_frame is not None
+        assert window._source_frame.source_kind == "camera"
+        assert preferences.value("camera_device") == "/dev/v4l/by-path/fixture"
+        dialog.area_button.click()
+        until(lambda: bool(frozen_counts))
+        until(lambda: streams[-1].read_count > frozen_counts[0])
+        dialog.capture_button.click()
+        until(lambda: window._worker.revision == 2)
+        assert len(streams) == 2
+        assert isinstance(app.load_project_source(store.snapshot()), app.Ok)
+        dialog.close_button.click()
+        until(lambda: not dialog.isVisible() and streams[-1].closed)
+    finally:
+        for camera_dialog in (preview_only, dialog):
+            if camera_dialog.isVisible():
+                camera_dialog.reject()
+                until(lambda active=camera_dialog: not active.isVisible())
+        window.close()
