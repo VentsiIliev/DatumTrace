@@ -136,8 +136,8 @@ selection, image and remap safety bands. `datumtrace.app.analyze_pixels`
 provides deterministic undistortion, Work Area masking, optional flat-field
 correction, normalized Gaussian smoothing, exact auto-threshold selection,
 foreground labels and original subpixel contour samples. It is a synthetic-safe
-pixel operation; production capture verification, metric rings and run/export
-wiring remain subsequent deliverables. `datumtrace.app.canonicalize_metric_rings`
+pixel operation; production capture verification, metric rings and verified
+detection wiring are described below. `datumtrace.app.canonicalize_metric_rings`
 projects those original full-frame samples through the calibrated homography,
 checks the validated hull and strict containment, and returns one canonical
 outer with every direct hole. It removes only adjacent exact duplicates and
@@ -162,3 +162,13 @@ datumtrace detect part.png --profile calibration.json \
   --confirm-setup --work-area work_area.json -o rings.json \
   --overlay overlay.png --report report.json
 ```
+
+## Baseline DXF serialization
+
+`datumtrace.app.write_baseline_dxf` accepts a validated canonical rings
+document. It writes one closed R2010 LWPOLYLINE per ring on `OUTER` and
+`HOLES`, declares millimetre units, and translates the measured outer lower-left
+to the origin once. It then audits and independently re-opens the in-memory
+DXF, checking layers, entity inventory, closure and all original vertices
+within 0.001 mm. This operation preserves every measured point and returns
+bytes; it does not fit, simplify, or publish a file.

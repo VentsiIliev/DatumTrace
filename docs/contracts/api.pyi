@@ -358,6 +358,16 @@ class DetectionResult:
     diagnostics: tuple[Diagnostic, ...]
 
 @dataclass(frozen=True, slots=True)
+class BaselineDxf:
+    data: bytes
+    sha256: Digest
+    origin_mm: PointMm
+    bounds_mm: BoxMm
+    ring_count: int
+    entity_counts: tuple[tuple[str, int], ...]
+    audit_ok: bool
+
+@dataclass(frozen=True, slots=True)
 class CalibrationResult:
     status: Literal["success", "failed"]
     profile: CalibrationProfile | None
@@ -576,6 +586,7 @@ def detect(
     flat_field: FlatField | None = None,
     cancel: CancelCheck | None = None,
 ) -> DetectionResult: ...
+def write_baseline_dxf(rings: WireDocument) -> Result[BaselineDxf]: ...
 def reconstruct(
     rings: Rings,
     settings: ReconstructionSettings,

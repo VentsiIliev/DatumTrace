@@ -35,6 +35,8 @@ from datumtrace.diagnostics import (
     exit_code,
     order_diagnostics,
 )
+from datumtrace.export.dxf import BaselineDxf
+from datumtrace.export.dxf import write_baseline_dxf as _write_baseline_dxf
 from datumtrace.geometry.homography import Points
 from datumtrace.geometry.model import WorkArea
 from datumtrace.geometry.rings import MetricRing, canonical_metric_rings
@@ -83,6 +85,7 @@ from datumtrace.vision.roi import (
 )
 
 __all__ = [
+    "BaselineDxf",
     "Board",
     "CalibrationResult",
     "Camera",
@@ -149,6 +152,7 @@ __all__ = [
     "resolve_work_area",
     "strict_json",
     "verify_reference",
+    "write_baseline_dxf",
 ]
 
 
@@ -220,6 +224,11 @@ def canonicalize_metric_rings(
     return contract_result(
         lambda: canonical_metric_rings(contours_xy, homography, hull_mm)
     )
+
+
+def write_baseline_dxf(document: WireDocument) -> Result[BaselineDxf]:
+    """Encode canonical rings as baseline DXF and verify the re-read result."""
+    return contract_result(lambda: _write_baseline_dxf(document))
 
 
 def load_contract(slot: Slot, path: Path) -> Result[WireDocument]:
