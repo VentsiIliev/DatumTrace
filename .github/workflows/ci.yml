@@ -23,7 +23,7 @@ jobs:
         run: python -m ruff check .
 
       - name: Check contracts and synthetic references
-        run: python -m pytest -q docs/contracts/test_contracts.py docs/reference
+        run: python -m pytest -q docs/contracts/test_contracts.py docs/reference tests
 
       - name: Build source distribution and wheel
         run: python -m build
@@ -39,6 +39,11 @@ jobs:
           ./venv/bin/python -c 'from importlib.util import find_spec; assert find_spec("PySide6") is None'
           ./venv/bin/datumtrace --version
           ./venv/bin/datumtrace --help
+          ./venv/bin/python - <<'PY'
+          from datumtrace.app import Ok, Slot, decode_contract, diagnostic
+          assert isinstance(decode_contract(Slot.SETTINGS_INPUT, b'{"schema":1}'), Ok)
+          assert diagnostic("INVALID_JSON", "project").severity == "error"
+          PY
 
       - name: Report skipped verification
         if: always()
