@@ -94,6 +94,7 @@ class SingleWorker:
         operation: Callable[[Snapshot, threading.Event], T],
         *,
         revision: int,
+        cancel_event: threading.Event | None = None,
     ) -> Future[JobOutcome[T]]:
         with self._condition:
             self._ensure_open()
@@ -102,7 +103,11 @@ class SingleWorker:
             if self._running is not None and self._running.token.kind == "preview":
                 self._running.cancelled.set()
             job: _Job[Snapshot, T] = _Job(
-                token, snapshot, operation, threading.Event(), Future()
+                token,
+                snapshot,
+                operation,
+                threading.Event() if cancel_event is None else cancel_event,
+                Future(),
             )
             self._explicit.append(job)  # type: ignore[arg-type]
             self._condition.notify_all()

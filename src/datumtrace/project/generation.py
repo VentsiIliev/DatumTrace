@@ -119,6 +119,13 @@ class ProjectStore:
                 fcntl.flock(lock_stream.fileno(), fcntl.LOCK_UN)
         return store
 
+    @classmethod
+    def open(cls, root: Path) -> ProjectStore:
+        """Open an existing project after validating its current manifest."""
+        store = cls(root)
+        store.snapshot()
+        return store
+
     def snapshot(self) -> ProjectSnapshot:
         manifest_path = _confined_path(self.root, "manifest.json")
         document = read_document(Slot.MANIFEST, manifest_path)

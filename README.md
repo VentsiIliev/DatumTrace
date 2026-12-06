@@ -25,5 +25,12 @@ This keeps ROS plugins from another Python installation out of the tests.
 
 The CLI currently provides version and help. Both run headlessly. For a core-only
 install, use `python -m pip install .`. The optional `gui` extra supplies PySide6,
-and `gui-test` supplies pytest-qt for future GUI tests. Run `deactivate` to exit
-the virtual environment.
+and `gui-test` supplies pytest-qt. Start the optional desktop with
+`datumtrace gui`; open a project with `datumtrace gui --project PATH`. The
+workspace supports project creation/opening, original image import, and the
+five-stage calibration wizard. Capture, Work Area editing, detection,
+reconstruction and export actions are shown for workflow orientation and are
+implemented in their later work packages. The wizard reads diagnostic and
+image evidence without opening a camera, then saves only a verified calibration
+profile into the active project. Run `deactivate` to exit the virtual
+environment.

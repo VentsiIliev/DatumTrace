@@ -198,6 +198,8 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
         help="show the installed version and exit",
     )
     commands = parser.add_subparsers(dest="command")
+    gui = commands.add_parser("gui", help="open the optional desktop workspace")
+    gui.add_argument("--project", type=Path, help="open an existing project")
     diagnostics = commands.add_parser(
         "diagnostics",
         help="inspect a V4L2 camera and optionally save an uncalibrated full-frame capture",
@@ -369,6 +371,17 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
         "--overwrite", action="store_true", help="atomically replace existing outputs"
     )
     args = parser.parse_args()
+    if args.command == "gui":
+        try:
+            from datumtrace.ui.desktop import run_desktop
+        except ImportError as error:
+            if error.name is None or not error.name.startswith("PySide6"):
+                raise
+            parser.error(
+                "the desktop requires the optional GUI dependencies; "
+                "install datumtrace[gui]"
+            )
+        raise SystemExit(run_desktop(args.project))
     if args.command == "detect":
         from datumtrace.detection_cli import run_detect
 

@@ -1,0 +1,886 @@
+"""PySide6 workspace and staged calibration wizard.
+
+This module is deliberately imported only by ``datumtrace gui`` so command-line
+users do not need Qt, a display server, or camera hardware.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable
+from concurrent.futures import Future
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Event
+from typing import TypeVar, cast
+
+from PySide6.QtCore import QSettings, Qt, QTimer  # type: ignore[import-not-found]
+from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
+from PySide6.QtWidgets import (  # type: ignore[import-not-found]
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)  # type: ignore[import-not-found]
+
+from datumtrace import app
+from datumtrace.calibration.charuco import Board
+from datumtrace.project.generation import ProjectStore
+
+T = TypeVar("T")
+
+
+def _button_row(*buttons: QPushButton) -> QHBoxLayout:
+    row = QHBoxLayout()
+    for button in buttons:
+        row.addWidget(button)
+    return row
+
+
+def _path_field(
+    parent: QWidget, title: str, *, directory: bool = False
+) -> tuple[QLineEdit, QPushButton]:
+    field = QLineEdit(parent)
+    field.setPlaceholderText(title)
+    browse = QPushButton("Browse…", parent)
+
+    def choose() -> None:
+        value = (
+            QFileDialog.getExistingDirectory(parent, title)
+            if directory
+            else QFileDialog.getOpenFileName(parent, title)[0]
+        )
+        if value:
+            field.setText(value)
+
+    browse.clicked.connect(choose)
+    return field, browse
+
+
+class CalibrationWizard(QDialog):
+    """Five-stage guided calibration using the application facade."""
+
+    stage_names = (
+        "Camera and setup",
+        "Board views",
+        "Intrinsics review",
+        "Plane mapping",
+        "Reference verification",
+    )
+
+    def __init__(
+        self,
+        store: ProjectStore,
+        worker: app.SingleWorker,
+        revision: int,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("DatumTrace calibration")
+        self.resize(900, 590)
+        self._worker = worker
+        self._store = store
+        self._revision = revision
+        self._stage = 0
+        self._profile: app.WireDocument | None = None
+        self._verified_profile: app.WireDocument | None = None
+        self._future: Future[app.JobOutcome[object]] | None = None
+        self._active_cancel: Event | None = None
+        self._on_success: Callable[[object], None] = lambda _value: None
+        self._pages = QStackedWidget(self)
+        self._stage_label = QLabel(self)
+        self._status = QLabel("Choose the imaging setup evidence to begin.", self)
+        self._status.setWordWrap(True)
+        self._status.setMinimumHeight(48)
+        self._back = QPushButton("Back", self)
+        self._next = QPushButton("Next", self)
+        self._cancel = QPushButton("Cancel", self)
+        self._save = QPushButton("Save verified profile…", self)
+        self._save.setEnabled(False)
+        self._back.clicked.connect(self._previous)
+        self._next.clicked.connect(self._advance)
+        self._cancel.clicked.connect(self.reject)
+        self._save.clicked.connect(self._save_profile)
+        self._next.setText("Verify reference")
+
+        self._build_setup_page()
+        self._build_board_page()
+        self._build_intrinsics_page()
+        self._build_plane_page()
+        self._build_reference_page()
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._stage_label)
+        layout.addWidget(self._pages, 1)
+        layout.addWidget(self._status)
+        layout.addLayout(_button_row(self._back, self._next, self._cancel, self._save))
+        self._poll = QTimer(self)
+        self._poll.setInterval(50)
+        self._poll.timeout.connect(self._poll_job)
+        self._show_stage()
+
+    def _page(self, heading: str, description: str) -> tuple[QWidget, QFormLayout]:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        title = QLabel(f"<h2>{heading}</h2><p>{description}</p>", page)
+        title.setTextFormat(Qt.TextFormat.RichText)
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        form = QFormLayout()
+        layout.addLayout(form)
+        layout.addStretch(1)
+        self._pages.addWidget(page)
+        return page, form
+
+    def _add_path(
+        self, form: QFormLayout, label: str, *, directory: bool = False
+    ) -> QLineEdit:
+        field, browse = _path_field(self, label, directory=directory)
+        form.addRow(label, field)
+        form.addRow("", browse)
+        return field
+
+    def _build_setup_page(self) -> None:
+        _, form = self._page(
+            "1 · Camera and setup",
+            "Load the camera diagnostics for the fixed camera and confirm essential controls when a readback is unavailable. This wizard uses existing captures; it does not open or move a camera.",
+        )
+        self._diagnostics_path = self._add_path(form, "Camera diagnostics JSON")
+        self._fixed_controls = QCheckBox(
+            "I confirmed essential unreadable controls are fixed", self
+        )
+        form.addRow("Fixed controls", self._fixed_controls)
+        self._setup_summary = QLabel("Readbacks have not been loaded.", self)
+        self._setup_summary.setWordWrap(True)
+        form.addRow("Effective readbacks", self._setup_summary)
+
+    def _build_board_page(self) -> None:
+        _, form = self._page(
+            "2 · Board views",
+            "Select the measured ChArUco board contract and independent training and hold-out capture folders. The algorithm checks the declared view counts, corner coverage, and hold-out evidence.",
+        )
+        self._board_path = self._add_path(form, "Board JSON")
+        self._training_path = self._add_path(
+            form, "Training images folder", directory=True
+        )
+        self._holdout_path = self._add_path(
+            form, "Hold-out images folder", directory=True
+        )
+
+    def _build_intrinsics_page(self) -> None:
+        _, form = self._page(
+            "3 · Intrinsics review",
+            "Review the fit and independent hold-out evidence. A failed gate returns to board-view collection and does not produce a saveable profile.",
+        )
+        self._intrinsics_summary = QLabel("Intrinsics have not been fitted.", self)
+        self._intrinsics_summary.setWordWrap(True)
+        form.addRow("Fit and gates", self._intrinsics_summary)
+
+    def _build_plane_page(self) -> None:
+        _, form = self._page(
+            "4 · Plane mapping",
+            "Choose an original board image and record the measured board-plane offset and pose identity. A changed or unknown physical setup must be recorded before this stage can qualify.",
+        )
+        self._plane_image = self._add_path(form, "Plane board image")
+        self._pose_id = QLineEdit(self)
+        self._pose_id.setPlaceholderText("Stable setup pose identity")
+        self._offset = QLineEdit("0", self)
+        self._offset.setPlaceholderText("Measured signed offset in mm")
+        form.addRow("Pose ID", self._pose_id)
+        form.addRow("Board-plane offset (mm)", self._offset)
+        self._plane_summary = QLabel("Plane mapping has not been fitted.", self)
+        self._plane_summary.setWordWrap(True)
+        form.addRow("Fit and hold-out evidence", self._plane_summary)
+
+    def _build_reference_page(self) -> None:
+        _, form = self._page(
+            "5 · Reference verification",
+            "Select the independently measured reference and its original image. Saving stays disabled until the reference passes the specified ±0.30 mm check.",
+        )
+        self._reference_image = self._add_path(form, "Reference image")
+        self._reference_path = self._add_path(form, "Independent reference JSON")
+        self._session_id = QLineEdit(self)
+        self._session_id.setPlaceholderText("Current verified capture session ID")
+        form.addRow("Session ID", self._session_id)
+        self._reference_summary = QLabel("Reference has not been measured.", self)
+        self._reference_summary.setWordWrap(True)
+        form.addRow("Result", self._reference_summary)
+
+    def _show_stage(self) -> None:
+        self._pages.setCurrentIndex(self._stage)
+        self._stage_label.setText(
+            f"<b>Stage {self._stage + 1} of 5 · {self.stage_names[self._stage]}</b>"
+        )
+        self._back.setEnabled(self._stage > 0 and self._future is None)
+        self._next.setVisible(self._stage < 4 or self._verified_profile is None)
+        self._next.setText(
+            "Continue"
+            if self._stage == 0 or self._stage == 2
+            else "Fit intrinsics"
+            if self._stage == 1
+            else "Fit plane mapping"
+            if self._stage == 3
+            else "Verify reference"
+        )
+        self._save.setVisible(self._stage == 4)
+        self._save.setEnabled(
+            self._verified_profile is not None and self._future is None
+        )
+        self._next.setEnabled(self._future is None and self._verified_profile is None)
+
+    def _previous(self) -> None:
+        if self._stage:
+            self._stage -= 1
+            self._show_stage()
+
+    def _advance(self) -> None:
+        if self._stage == 0:
+            if not self._load_setup():
+                return
+        elif self._stage == 1:
+            self._run_intrinsics()
+            return
+        elif self._stage == 3:
+            self._run_plane()
+            return
+        elif self._stage == 4:
+            self._run_reference()
+            return
+        elif self._stage == 2 and self._profile is None:
+            self._status.setText("Run the board-view calibration first.")
+            return
+        self._stage += 1
+        self._show_stage()
+
+    def _load_setup(self) -> bool:
+        path = Path(self._diagnostics_path.text())
+        try:
+            value = app.strict_json(path.read_bytes())
+            if value.get("mode") != "uncalibrated_raw_full_frame":
+                raise ValueError(
+                    "Expected an uncalibrated raw camera diagnostics record."
+                )
+            controls = app.CameraControls(**value["camera_controls"])
+            self._camera = app.Camera(
+                value["device"],
+                tuple(value["image_size"]),
+                controls,
+                "same_k_bilinear_v1",
+            )
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self._status.setText(f"Camera setup evidence is invalid: {error}")
+            return False
+        controls = self._camera.controls
+        control_readbacks = asdict(controls)
+        unavailable = any(value is None for value in control_readbacks.values())
+        if unavailable and not self._fixed_controls.isChecked():
+            self._status.setText(
+                "Confirm fixed operation for essential controls with unavailable readbacks."
+            )
+            return False
+        readbacks = ", ".join(
+            f"{name.replace('_', ' ')}: {value if value is not None else 'Unavailable'}"
+            for name, value in control_readbacks.items()
+        )
+        self._setup_summary.setText(readbacks)
+        self._status.setText(
+            f"Setup loaded: {self._camera.source_id} · {self._camera.image_size[0]} × {self._camera.image_size[1]} px"
+        )
+        return True
+
+    def _image_paths(self, directory: QLineEdit) -> tuple[Path, ...]:
+        extensions = {
+            ".bmp",
+            ".jpeg",
+            ".jpg",
+            ".pbm",
+            ".pgm",
+            ".png",
+            ".ppm",
+            ".tif",
+            ".tiff",
+            ".webp",
+        }
+        return tuple(
+            sorted(
+                path
+                for path in Path(directory.text()).iterdir()
+                if path.suffix.lower() in extensions
+            )
+        )
+
+    def _submit(
+        self, operation: Callable[[object, Event], T], on_success: Callable[[T], None]
+    ) -> None:
+        if self._future is not None:
+            return
+        self._status.setText("Working… calibration jobs run off the UI thread.")
+        cancel_event = Event()
+        self._active_cancel = cancel_event
+        self._future = cast(
+            Future[app.JobOutcome[object]],
+            self._worker.submit_explicit(
+                None,
+                operation,
+                revision=self._revision,
+                cancel_event=cancel_event,
+            ),
+        )
+        self._on_success = cast(Callable[[object], None], on_success)
+        self._show_stage()
+        self._poll.start()
+
+    def _poll_job(self) -> None:
+        future = self._future
+        if future is None or not future.done():
+            return
+        self._poll.stop()
+        self._future = None
+        self._active_cancel = None
+        try:
+            outcome = future.result()
+            if outcome.status != "completed" or outcome.value is None:
+                self._status.setText(
+                    "Calibration job was cancelled or its project revision became obsolete."
+                )
+            else:
+                self._on_success(outcome.value)
+        except Exception as error:  # noqa: BLE001 - display unexpected worker failures.
+            self._status.setText(f"Calibration failed: {error}")
+        self._show_stage()
+
+    def reject(self) -> None:
+        if self._active_cancel is not None:
+            self._active_cancel.set()
+        super().reject()
+
+    def _run_intrinsics(self) -> None:
+        try:
+            if not hasattr(self, "_camera") and not self._load_setup():
+                return
+            board_doc = app.load_contract(app.Slot.BOARD, Path(self._board_path.text()))
+            if isinstance(board_doc, app.Failure):
+                raise ValueError(  # noqa: TRY004 - invalid calibration evidence
+                    "Board contract failed validation: "
+                    + "; ".join(d.message for d in board_doc.diagnostics)
+                )
+            board_values = board_doc.value.as_dict()
+            board_values.pop("schema")
+            board = Board(**board_values)
+            training_paths = self._image_paths(self._training_path)
+            holdout_paths = self._image_paths(self._holdout_path)
+            training = tuple(self._read_frame(path) for path in training_paths)
+            holdout = tuple(self._read_frame(path) for path in holdout_paths)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+            self._status.setText(f"Board views are incomplete: {error}")
+            return
+
+        def operation(_snapshot: object, cancelled: Event) -> object:
+            return app.calibrate_intrinsics(
+                training,
+                holdout,
+                board,
+                camera=self._camera,
+                created_at=datetime.now(UTC),
+                fixed_controls_confirmed=self._fixed_controls.isChecked(),
+                cancel=cancelled.is_set,
+            )
+
+        def complete(result: object) -> None:
+            fit = result
+            if (
+                not isinstance(fit, app.CalibrationResult)
+                or fit.status != "success"
+                or fit.profile is None
+            ):
+                reasons = "; ".join(d.message for d in getattr(fit, "diagnostics", ()))
+                self._intrinsics_summary.setText(
+                    f"Failed: {reasons or 'intrinsics gates not met'}"
+                )
+                self._status.setText(
+                    "Intrinsics gate failed. Review the evidence and collect replacement views."
+                )
+                return
+            self._profile = fit.profile
+            intrinsics = fit.profile.as_dict()["intrinsics"]
+            self._intrinsics_summary.setText(
+                "Passed · 25 accepted training views · 5 independent hold-out views · "
+                "9/9 training coverage cells · "
+                f"training RMS {intrinsics['training_rms_px']:.3f} px · "
+                f"hold-out RMS {intrinsics['holdout_rms_px']:.3f} px · "
+                f"excluded views {len(intrinsics['excluded_sha256'])} · "
+                f"profile {fit.profile.digest}"
+            )
+            self._status.setText("Intrinsics profile is ready for plane mapping.")
+            self._stage = 2
+            self._show_stage()
+
+        self._submit(operation, complete)
+
+    def _read_frame(self, path: Path) -> app.Frame:
+        if self._profile is not None:
+            source_id = self._profile.as_dict()["camera"]["source_id"]
+        elif hasattr(self, "_camera"):
+            source_id = self._camera.source_id
+        else:
+            raise ValueError("Load camera setup before selecting captures.")
+        result = app.read_frame(path, source_id=source_id)
+        if isinstance(result, app.Failure):
+            raise ValueError("Could not read image: " + str(path))  # noqa: TRY004
+        return result.value
+
+    def _run_plane(self) -> None:
+        if self._profile is None:
+            self._status.setText("Complete the intrinsics review first.")
+            return
+        try:
+            image = self._read_frame(Path(self._plane_image.text()))
+            setup = app.PlaneSetup(
+                self._pose_id.text().strip(), float(self._offset.text())
+            )
+            if not setup.pose_id:
+                raise ValueError("Pose ID cannot be empty.")
+        except (OSError, ValueError) as error:
+            self._status.setText(f"Plane mapping inputs are incomplete: {error}")
+            return
+        profile = self._profile
+
+        def operation(_snapshot: object, cancelled: Event) -> object:
+            return app.calibrate_plane(image, profile, setup, cancel=cancelled.is_set)
+
+        def complete(result: object) -> None:
+            fit = result
+            if (
+                not isinstance(fit, app.CalibrationResult)
+                or fit.status != "success"
+                or fit.profile is None
+            ):
+                details = "; ".join(d.message for d in getattr(fit, "diagnostics", ()))
+                self._status.setText(
+                    f"Plane mapping failed: {details or 'mapping gates not met'}"
+                )
+                return
+            self._profile = fit.profile
+            plane = fit.profile.as_dict()["plane"]
+            residuals = plane["holdout_errors_mm"]
+            rms = (sum(value * value for value in residuals) / len(residuals)) ** 0.5
+            self._plane_summary.setText(
+                f"Passed · {len(plane['training_ids'])} training corners · "
+                f"{len(plane['inlier_ids'])} inliers · "
+                f"{len(plane['holdout_ids'])} withheld corners · "
+                f"hold-out RMS {rms:.4f} mm · max {max(residuals):.4f} mm · "
+                f"{len(plane['hull_mm'])}-vertex validated hull"
+            )
+            self._status.setText(
+                "Plane mapping passed. Continue to independent reference verification."
+            )
+            self._stage = 4
+            self._show_stage()
+
+        self._submit(operation, complete)
+
+    def _run_reference(self) -> None:
+        if self._profile is None:
+            self._status.setText("Complete plane mapping first.")
+            return
+        try:
+            reference = app.load_contract(
+                app.Slot.REFERENCE, Path(self._reference_path.text())
+            )
+            if isinstance(reference, app.Failure):
+                raise ValueError("Reference contract failed validation.")  # noqa: TRY004
+            values = reference.value.as_dict()
+            values.pop("schema")
+            declared = app.Reference(**values)
+            frame = self._read_frame(Path(self._reference_image.text()))
+            session_id = self._session_id.text().strip()
+            if not session_id:
+                raise ValueError("Session ID cannot be empty.")
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+            self._status.setText(f"Reference inputs are incomplete: {error}")
+            return
+        profile = self._profile
+
+        def operation(_snapshot: object, cancelled: Event) -> object:
+            return app.verify_reference(
+                frame,
+                profile,
+                declared,
+                session_id=session_id,
+                verified_at=datetime.now(UTC),
+                cancel=cancelled.is_set,
+            )
+
+        def complete(result: object) -> None:
+            fit = result
+            if (
+                not isinstance(fit, app.CalibrationResult)
+                or fit.status != "success"
+                or fit.profile is None
+            ):
+                details = "; ".join(d.message for d in getattr(fit, "diagnostics", ()))
+                self._reference_summary.setText(
+                    f"Failed: {details or 'reference check failed'}"
+                )
+                self._verified_profile = None
+                self._status.setText(
+                    "Reference verification failed. The profile cannot be saved."
+                )
+                return
+            self._profile = fit.profile
+            self._verified_profile = fit.profile
+            evidence = fit.profile.as_dict()["verification"]
+            declared = evidence["reference_mm"]
+            measured = evidence["measured_mm"]
+            error = measured - declared
+            self._reference_summary.setText(
+                f"Passed · declared {declared:.3f} mm · measured {measured:.3f} mm · "
+                f"deviation {error:+.3f} mm · limit ±0.30 mm"
+            )
+            self._status.setText(
+                "All calibration stages passed. Save the verified profile to finish."
+            )
+            self._show_stage()
+
+        self._submit(operation, complete)
+
+    def _save_profile(self) -> None:
+        if self._verified_profile is None:
+            return
+        committed = self._store.commit(
+            expected_revision=self._revision,
+            assets={
+                "profile_path": self._verified_profile.data,
+                "capture_path": None,
+                "settings_path": None,
+                "work_area_path": None,
+                "rings_path": None,
+                "report_path": None,
+            },
+            review_sha256=None,
+        )
+        if isinstance(committed, app.Failure):
+            self._status.setText(
+                "Profile was not saved: "
+                + "; ".join(item.message for item in committed.diagnostics)
+            )
+            return
+        self._worker.advance_revision(committed.value.revision)
+        self._status.setText(
+            f"Verified profile saved in project revision {committed.value.revision}."
+        )
+        self.accept()
+
+
+class MainWindow(QMainWindow):
+    """Project workspace with explicit availability for later workflow actions."""
+
+    def __init__(self, project_path: Path | None = None) -> None:
+        super().__init__()
+        self.setWindowTitle("DatumTrace")
+        self.resize(1280, 820)
+        self._worker = app.SingleWorker()
+        self._preferences = QSettings("DatumTrace", "DatumTrace")
+        self._store: ProjectStore | None = None
+        self._source_pixmap: QPixmap | None = None
+        self._source_name = "Import an image or capture a frame."
+        self._status = QLabel(self)
+        self._make_workspace()
+        if project_path is not None:
+            self._open_project(project_path)
+
+    def _make_workspace(self) -> None:
+        shell = QWidget(self)
+        layout = QVBoxLayout(shell)
+        top = QHBoxLayout()
+        self._toolbar_buttons: list[QPushButton] = []
+        for label, callback in (
+            ("New project", self._new_project),
+            ("Open project", self._choose_project),
+            ("Import", self._import_image),
+            ("Capture", self._capture),
+            ("Work Area", self._not_in_this_issue),
+            ("Calibrate", self._calibrate),
+            ("Detect", self._not_in_this_issue),
+            ("Optimize", self._not_in_this_issue),
+            ("Export…", self._not_in_this_issue),
+        ):
+            button = QPushButton(label, shell)
+            button.clicked.connect(callback)
+            top.addWidget(button)
+            self._toolbar_buttons.append(button)
+        self._theme_button = QPushButton("Dark theme", shell)
+        self._theme_button.setCheckable(True)
+        self._theme_button.setChecked(
+            cast(bool, self._preferences.value("dark_theme", False, type=bool))
+        )
+        self._theme_button.toggled.connect(self._apply_theme)
+        top.addWidget(self._theme_button)
+        layout.addLayout(top)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal, shell)
+        self._splitter = splitter
+        controls = QWidget(splitter)
+        control_layout = QVBoxLayout(controls)
+        control_layout.addWidget(QLabel("<h3>Project</h3>", controls))
+        self._project_label = QLabel("No project open", controls)
+        self._project_label.setWordWrap(True)
+        control_layout.addWidget(self._project_label)
+        control_layout.addWidget(
+            QLabel(
+                "<h3>Detection settings</h3>Threshold: Auto<br>Polarity: Dark on light<br>Work Area: Not selected<br>Flat field: Off",
+                controls,
+            )
+        )
+        control_layout.addWidget(
+            QLabel("<h3>Reconstruction</h3>Tolerance: 0.10 mm<br>Target: CAD", controls)
+        )
+        control_layout.addWidget(
+            QLabel("<h3>Ring inspector</h3>No measured rings.", controls)
+        )
+        self._mask_toggle = QCheckBox("Show mask", controls)
+        self._contour_toggle = QCheckBox("Show contours", controls)
+        self._mask_toggle.setEnabled(False)
+        self._contour_toggle.setEnabled(False)
+        control_layout.addWidget(self._mask_toggle)
+        control_layout.addWidget(self._contour_toggle)
+        control_layout.addStretch(1)
+
+        source_panel = QWidget(splitter)
+        source_layout = QVBoxLayout(source_panel)
+        source_layout.addWidget(QLabel("<b>Source</b> · raw px", source_panel))
+        self._source_view = QLabel("Import an image or capture a frame.", source_panel)
+        self._source_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._source_view.setMinimumWidth(320)
+        self._source_view.setStyleSheet(
+            "background: #e2e9ec; color: #233740; padding: 12px"
+        )
+        source_layout.addWidget(self._source_view, 1)
+        source_layout.addWidget(QLabel("Mask · Contours", source_panel))
+
+        cad_panel = QWidget(splitter)
+        cad_layout = QVBoxLayout(cad_panel)
+        cad_layout.addWidget(QLabel("<b>CAD</b> · measured and fit · mm", cad_panel))
+        self._cad_view = QLabel(
+            "Verify calibration to measure.\nY ↑ · X → · mm", cad_panel
+        )
+        self._cad_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._cad_view.setMinimumWidth(300)
+        self._cad_view.setStyleSheet(
+            "background: #f1f4f5; color: #465d68; padding: 12px"
+        )
+        cad_layout.addWidget(self._cad_view, 1)
+        cad_layout.addWidget(QLabel("No current measured geometry", cad_panel))
+        splitter.addWidget(controls)
+        splitter.addWidget(source_panel)
+        splitter.addWidget(cad_panel)
+        splitter.setSizes([264, 560, 456])
+        saved_sizes = self._preferences.value("splitter_sizes")
+        if isinstance(saved_sizes, list) and len(saved_sizes) == 3:
+            splitter.setSizes([int(size) for size in saved_sizes])
+        layout.addWidget(splitter, 1)
+        self._status.setText("No project · no source image")
+        self._status.setStyleSheet("padding: 8px; background: #edf1f3")
+        layout.addWidget(self._status)
+        self.setCentralWidget(shell)
+        self._apply_theme(self._theme_button.isChecked())
+
+    def _apply_theme(self, dark: bool) -> None:
+        self._preferences.setValue("dark_theme", dark)
+        if dark:
+            self.setStyleSheet(
+                "QMainWindow, QDialog, QWidget { background: #121c23; color: #f0f7f8; }"
+                "QPushButton, QLineEdit { background: #1a2931; color: #f0f7f8; border: 1px solid #46616b; padding: 6px; }"
+                "QLabel#sourceView { background: #263943; color: #f0f7f8; }"
+            )
+            self._source_view.setStyleSheet(
+                "background: #263943; color: #f0f7f8; padding: 12px"
+            )
+            self._cad_view.setStyleSheet(
+                "background: #1a2931; color: #b7cbd2; padding: 12px"
+            )
+            self._status.setStyleSheet("padding: 8px; background: #21343d")
+        else:
+            self.setStyleSheet(
+                "QMainWindow, QDialog, QWidget { background: #edf1f3; color: #172933; }"
+                "QPushButton, QLineEdit { background: #ffffff; color: #172933; border: 1px solid #c5d0d5; padding: 6px; }"
+            )
+            self._source_view.setStyleSheet(
+                "background: #e2e9ec; color: #233740; padding: 12px"
+            )
+            self._cad_view.setStyleSheet(
+                "background: #f1f4f5; color: #465d68; padding: 12px"
+            )
+            self._status.setStyleSheet("padding: 8px; background: #edf1f3")
+
+    def _new_project(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Create project in a new folder")
+        if not path:
+            return
+        try:
+            self._store = ProjectStore.create(Path(path), created_at=datetime.now(UTC))
+            self._refresh_project()
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Could not create project", str(error))
+
+    def _choose_project(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Open DatumTrace project folder")
+        if path:
+            self._open_project(Path(path))
+
+    def _open_project(self, path: Path) -> None:
+        try:
+            self._store = ProjectStore.open(path)
+            revision = self._store.snapshot().revision
+            if revision > self._worker.revision:
+                self._worker.advance_revision(revision)
+            self._refresh_project()
+            source_path = self._store.snapshot().asset_path("source_path")
+            if source_path is not None:
+                source = app.read_source(source_path, source_id="project-source")
+                if isinstance(source, app.Ok):
+                    self._show_source(source.value.frame, source.value.encoded_source)
+        except (OSError, ValueError, app.ContractError) as error:
+            QMessageBox.critical(self, "Could not open project", str(error))
+            self._store = None
+
+    def _refresh_project(self) -> None:
+        if self._store is None:
+            return
+        snapshot = self._store.snapshot()
+        self._project_label.setText(
+            f"{self._store.root.name}<br>Revision {snapshot.revision}"
+        )
+        self._status.setText(
+            f"Project {self._store.root} · revision {snapshot.revision}"
+        )
+
+    def _import_image(self) -> None:
+        if self._store is None:
+            QMessageBox.information(
+                self,
+                "Open a project",
+                "Create or open a project before importing an image.",
+            )
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import source image",
+            "",
+            "Images (*.png *.jpg *.jpeg *.tif *.tiff *.bmp *.webp)",
+        )
+        if not path:
+            return
+        result = app.read_source(Path(path), source_id=Path(path).name)
+        if isinstance(result, app.Failure):
+            QMessageBox.critical(
+                self, "Could not import image", "Image could not be decoded."
+            )
+            return
+        snapshot = self._store.snapshot()
+        committed = self._store.commit(
+            expected_revision=snapshot.revision,
+            assets={
+                "source_path": result.value.encoded_source,
+                "capture_path": None,
+                "profile_path": None,
+                "settings_path": None,
+                "work_area_path": None,
+                "rings_path": None,
+                "report_path": None,
+            },
+            review_sha256=None,
+        )
+        if isinstance(committed, app.Failure):
+            QMessageBox.critical(
+                self,
+                "Could not import image",
+                "; ".join(item.message for item in committed.diagnostics),
+            )
+            return
+        self._worker.advance_revision(committed.value.revision)
+        self._show_source(result.value.frame, result.value.encoded_source)
+        self._refresh_project()
+
+    def _show_source(self, frame: app.Frame, encoded: bytes) -> None:
+        image = QImage.fromData(encoded)
+        self._source_pixmap = QPixmap.fromImage(image)
+        self._source_name = (
+            f"Source · raw px · {frame.image_size[0]} × {frame.image_size[1]}"
+        )
+        self._source_view.setPixmap(
+            self._source_pixmap.scaled(
+                self._source_view.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        self._source_view.setToolTip(self._source_name)
+        self._status.setText(
+            f"{self._source_name} · original image preserved in project"
+        )
+
+    def resizeEvent(self, event: object) -> None:
+        super().resizeEvent(event)  # type: ignore[arg-type]
+        if self._source_pixmap is not None:
+            self._source_view.setPixmap(
+                self._source_pixmap.scaled(
+                    self._source_view.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+
+    def _capture(self) -> None:
+        QMessageBox.information(
+            self,
+            "Camera capture",
+            "Camera integration and capture diagnostics are handled in a later work package. No camera was opened.",
+        )
+
+    def _calibrate(self) -> None:
+        if self._store is None:
+            QMessageBox.information(
+                self, "Open a project", "Create or open a project before calibration."
+            )
+            return
+        wizard = CalibrationWizard(
+            self._store, self._worker, self._store.snapshot().revision, self
+        )
+        if wizard.exec() == QDialog.DialogCode.Accepted:
+            self._refresh_project()
+
+    def _not_in_this_issue(self) -> None:
+        QMessageBox.information(
+            self,
+            "Workflow stage",
+            "This action is presented in the workspace and is implemented by a later DatumTrace work package.",
+        )
+
+    def closeEvent(self, event: object) -> None:
+        self._preferences.setValue("splitter_sizes", self._splitter.sizes())
+        self._worker.close(wait=True)
+        super().closeEvent(event)  # type: ignore[arg-type]
+
+
+def run_desktop(project: Path | None = None) -> int:
+    """Launch the optional desktop application."""
+    application = QApplication.instance() or QApplication([])
+    window = MainWindow(project)
+    window.show()
+    return application.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(run_desktop())

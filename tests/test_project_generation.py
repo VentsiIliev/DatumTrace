@@ -51,6 +51,22 @@ def test_project_commits_immutable_asset_generations_and_clears_review(
     assert second.value.asset_path("rings_path") is not None
 
 
+def test_open_existing_project_validates_and_returns_current_snapshot(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    created = ProjectStore.create(root, created_at=datetime.now(UTC))
+    committed = created.commit(expected_revision=0, assets={"source_path": b"image"})
+    assert isinstance(committed, Ok)
+
+    reopened = ProjectStore.open(root)
+
+    assert reopened.snapshot().revision == 1
+    assert reopened.snapshot().asset_path("source_path") == committed.value.asset_path(
+        "source_path"
+    )
+
+
 def test_stale_revision_cannot_commit_and_guard_reports_current_revision(
     tmp_path: Path,
 ) -> None:

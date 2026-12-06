@@ -70,3 +70,25 @@ def test_revision_advance_cancels_active_preview_and_drops_result() -> None:
         assert outcome.value is None
     finally:
         worker.close()
+
+
+def test_explicit_job_accepts_dialog_cancellation_event() -> None:
+    worker = SingleWorker(preview_debounce_seconds=0)
+    cancel = Event()
+    started = Event()
+
+    def operation(_value: None, cancelled: Event) -> str:
+        started.set()
+        assert cancelled.wait(1)
+        return "discarded"
+
+    future = worker.submit_explicit(None, operation, revision=0, cancel_event=cancel)
+    try:
+        assert started.wait(1)
+        cancel.set()
+        outcome = future.result(timeout=1)
+        assert outcome.status == "cancelled"
+        assert outcome.value is None
+    finally:
+        cancel.set()
+        worker.close()
