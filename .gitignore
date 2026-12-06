@@ -1,0 +1,25 @@
+
+# IDE
+.idea/
+.vscode/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Build artifacts
+build/
+dist/
+
+# Local experimental data
+data/local/
+
+# Temporary files
+*.tmp
+~$*.docx
