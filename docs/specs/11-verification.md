@@ -93,3 +93,4 @@ CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/
 | H8, H10 | DXF re-read, atomic commit and failure semantics | A3, T8, T22, T28, T46, T48 |
 | M2–M3 | Frozen compression, CAD and performance fixtures | A4–A5, A8, T4, T12, T17–T18, T38 |
 | M4 | M0b diagnostics, M6r editor and owner-controlled scope changes | Ticket exits in the [roadmap](12-roadmap.md) |
+| D29 | Work Area editor preview and compatibility attestation | T33–T35; unbound drafts remain blocked by the shared resolver |

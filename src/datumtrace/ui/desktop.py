@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
 from datumtrace import app
 from datumtrace.calibration.charuco import Board
 from datumtrace.project.generation import ProjectStore
+from datumtrace.project.wire import Slot, encode_document, read_document
+from datumtrace.ui.work_area_editor import WorkAreaEditor
 
 T = TypeVar("T")
 
@@ -594,6 +596,8 @@ class MainWindow(QMainWindow):
         self._preferences = QSettings("DatumTrace", "DatumTrace")
         self._store: ProjectStore | None = None
         self._source_pixmap: QPixmap | None = None
+        self._source_frame: app.Frame | None = None
+        self._source_encoded: bytes | None = None
         self._source_name = "Import an image or capture a frame."
         self._status = QLabel(self)
         self._make_workspace()
@@ -610,7 +614,7 @@ class MainWindow(QMainWindow):
             ("Open project", self._choose_project),
             ("Import", self._import_image),
             ("Capture", self._capture),
-            ("Work Area", self._not_in_this_issue),
+            ("Work Area", self._edit_work_area),
             ("Calibrate", self._calibrate),
             ("Detect", self._not_in_this_issue),
             ("Optimize", self._not_in_this_issue),
@@ -637,12 +641,13 @@ class MainWindow(QMainWindow):
         self._project_label = QLabel("No project open", controls)
         self._project_label.setWordWrap(True)
         control_layout.addWidget(self._project_label)
-        control_layout.addWidget(
-            QLabel(
-                "<h3>Detection settings</h3>Threshold: Auto<br>Polarity: Dark on light<br>Work Area: Not selected<br>Flat field: Off",
-                controls,
-            )
+        control_layout.addWidget(QLabel("<h3>Detection settings</h3>", controls))
+        self._detection_summary = QLabel(
+            "Threshold: Auto\nPolarity: Dark on light\nWork Area: Not selected\nFlat field: Off",
+            controls,
         )
+        self._detection_summary.setWordWrap(True)
+        control_layout.addWidget(self._detection_summary)
         control_layout.addWidget(
             QLabel("<h3>Reconstruction</h3>Tolerance: 0.10 mm<br>Target: CAD", controls)
         )
@@ -765,6 +770,34 @@ class MainWindow(QMainWindow):
         self._status.setText(
             f"Project {self._store.root} · revision {snapshot.revision}"
         )
+        work_area_path = snapshot.asset_path("work_area_path")
+        if work_area_path is None:
+            self._detection_summary.setText(
+                "Threshold: Auto\nPolarity: Dark on light\n"
+                "Work Area: Not selected\nFlat field: Off"
+            )
+        else:
+            try:
+                area = app.WorkArea.from_document(
+                    read_document(Slot.WORK_AREA, work_area_path)
+                )
+                state = (
+                    "Unbound draft/reset · metric detection blocked"
+                    if area.imaging_signature is None or area.pose_id is None
+                    else "Explicit full-frame reset"
+                    if not area.enabled
+                    else "Saved selection · compatibility checked at detection"
+                )
+                self._detection_summary.setText(
+                    "Threshold: Auto\nPolarity: Dark on light\n"
+                    f"Work Area: {state}\n"
+                    f"Bounds: {area.image_size[0]} × {area.image_size[1]} px · "
+                    f"margin {area.boundary_margin_px} px\nFlat field: Off"
+                )
+            except (OSError, ValueError, app.ContractError) as error:
+                self._detection_summary.setText(
+                    f"Work Area: Invalid saved selection · {error}"
+                )
 
     def _import_image(self) -> None:
         if self._store is None:
@@ -814,6 +847,8 @@ class MainWindow(QMainWindow):
         self._refresh_project()
 
     def _show_source(self, frame: app.Frame, encoded: bytes) -> None:
+        self._source_frame = frame
+        self._source_encoded = bytes(encoded)
         image = QImage.fromData(encoded)
         self._source_pixmap = QPixmap.fromImage(image)
         self._source_name = (
@@ -847,6 +882,151 @@ class MainWindow(QMainWindow):
             self,
             "Camera capture",
             "Camera integration and capture diagnostics are handled in a later work package. No camera was opened.",
+        )
+
+    def _edit_work_area(self) -> None:
+        if (
+            self._store is None
+            or self._source_frame is None
+            or self._source_encoded is None
+        ):
+            QMessageBox.information(
+                self,
+                "Load a source image",
+                "Create or open a project and import a source image before editing its Work Area.",
+            )
+            return
+        snapshot = self._store.snapshot()
+        current: app.WorkArea | None = None
+        current_path = snapshot.asset_path("work_area_path")
+        if current_path is not None:
+            try:
+                document = read_document(Slot.WORK_AREA, current_path)
+                current = app.WorkArea.from_document(document)
+            except (OSError, ValueError, app.ContractError) as error:
+                QMessageBox.warning(
+                    self,
+                    "Saved Work Area is invalid",
+                    f"The saved selection cannot be edited: {error}",
+                )
+                return
+            if current.image_size != self._source_frame.image_size:
+                QMessageBox.warning(
+                    self,
+                    "Saved Work Area is stale",
+                    "The saved selection belongs to a different image size. Reset or draw a new selection.",
+                )
+                current = None
+        editor_image = QImage.fromData(self._source_encoded)
+        binding: tuple[app.Digest, str] | None = None
+        image_is_undistorted = False
+        profile_path = snapshot.asset_path("profile_path")
+        if profile_path is not None:
+            try:
+                profile = read_document(Slot.CALIBRATION, profile_path)
+                preview = app.undistorted_preview(self._source_frame, profile)
+                if isinstance(preview, app.Ok):
+                    pixels = preview.value.gray8
+                    width, height = self._source_frame.image_size
+                    preview_bytes = pixels.tobytes()
+                    editor_image = QImage(
+                        preview_bytes,
+                        width,
+                        height,
+                        width,
+                        QImage.Format.Format_Grayscale8,
+                    ).copy()
+                    image_is_undistorted = True
+                    profile_values = profile.as_dict()
+                    plane = profile_values["plane"]
+                    verification = profile_values["verification"]
+                    if (
+                        plane is not None
+                        and plane["status"] == "passed"
+                        and verification is not None
+                        and verification["status"] == "passed"
+                    ):
+                        binding = (
+                            app.imaging_signature(profile),
+                            plane["pose_id"],
+                        )
+                elif current is not None and current.imaging_signature is not None:
+                    current = None
+            except (OSError, ValueError, app.ContractError) as error:
+                self._status.setText(
+                    f"Calibration preview unavailable; raw Work Area draft only: {error}"
+                )
+                if current is not None and current.imaging_signature is not None:
+                    current = None
+        elif current is not None and current.imaging_signature is not None:
+            QMessageBox.information(
+                self,
+                "Calibration needed to edit this selection",
+                "The saved Work Area uses undistorted coordinates. Load its compatible calibration before editing it.",
+            )
+            current = None
+        editor = WorkAreaEditor(
+            editor_image,
+            current,
+            binding=binding,
+            image_is_undistorted=image_is_undistorted,
+            parent=self,
+        )
+        if editor.exec() != QDialog.DialogCode.Accepted or editor.work_area is None:
+            return
+        area = editor.work_area
+        area_document = area.to_document()
+        if current is not None and current.to_document().data == area_document.data:
+            self._status.setText(
+                "Work Area unchanged · project revision was not advanced."
+            )
+            return
+
+        next_revision = snapshot.revision + 1
+        area_relative = f"generations/{next_revision:08d}/work_area.bin"
+        settings_values: dict[str, object] = {
+            "schema": 1,
+            "threshold": "auto",
+            "polarity": "dark_on_light",
+            "flatten": False,
+            "fit_enabled": True,
+            "tolerance_mm": 0.10,
+            "corner_angle_deg": 25.0,
+            "origin_mode": "lower_left",
+            "target": "cad",
+            "polyline_mode": "bulge",
+            "regularize": 1,
+            "splines": "off",
+            "expected_holes": None,
+            "work_area_path": area_relative,
+            "flat_field_path": None,
+        }
+        existing_settings = snapshot.asset_path("settings_path")
+        if existing_settings is not None:
+            settings_values = read_document(Slot.SETTINGS, existing_settings).as_dict()
+            settings_values["work_area_path"] = area_relative
+        settings_document = encode_document(Slot.SETTINGS, settings_values)
+        committed = self._store.commit(
+            expected_revision=snapshot.revision,
+            assets={
+                "settings_path": settings_document.data,
+                "work_area_path": area_document.data,
+                "rings_path": None,
+                "report_path": None,
+            },
+            review_sha256=None,
+        )
+        if isinstance(committed, app.Failure):
+            self._status.setText(
+                "Work Area was not saved: "
+                + "; ".join(item.message for item in committed.diagnostics)
+            )
+            return
+        self._worker.advance_revision(committed.value.revision)
+        self._refresh_project()
+        self._status.setText(
+            f"Raw Work Area draft committed in revision {committed.value.revision}. "
+            "Setup compatibility remains unconfirmed, so metric detection must wait."
         )
 
     def _calibrate(self) -> None:

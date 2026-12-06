@@ -358,6 +358,11 @@ class PixelAnalysis:
     contours_xy: tuple[NDArray[np.float64], ...]
 
 @dataclass(frozen=True, slots=True)
+class UndistortedPreview:
+    gray8: NDArray[np.uint8]
+    valid_remap_mask: NDArray[np.bool_]
+
+@dataclass(frozen=True, slots=True)
 class FlatField:
     frame: Frame
     imaging_signature: Digest
@@ -639,6 +644,9 @@ def analyze_pixels(
     polarity: Polarity = "dark_on_light",
     flat_field: Frame | None = None,
 ) -> Result[PixelAnalysis]: ...
+def undistorted_preview(
+    frame: Frame, profile: WireDocument
+) -> Result[UndistortedPreview]: ...
 def rasterize_work_area(
     area: WorkArea,
     valid_remap_mask: NDArray[np.bool_],

@@ -57,6 +57,14 @@ class PixelAnalysis:
 
 
 @dataclass(frozen=True, slots=True)
+class UndistortedPreview:
+    """Owned full-frame undistorted pixels and their remap support mask."""
+
+    gray8: Gray
+    valid_remap_mask: Mask
+
+
+@dataclass(frozen=True, slots=True)
 class DetectionSettings:
     threshold: int | Literal["auto"]
     polarity: Literal["dark_on_light", "light_on_dark"]
@@ -318,6 +326,37 @@ def analyze_frame(
         components,
         tuple(contours),
     )
+
+
+def undistorted_preview(frame: Frame, profile: WireDocument) -> UndistortedPreview:
+    """Prepare the frozen editor view through the detector's exact remap path."""
+    if profile.slot is not Slot.CALIBRATION:
+        raise ContractError(diagnostic("INVALID_SCHEMA", "calibration"))
+    values = profile.as_dict()
+    camera = values["camera"]
+    intrinsics = values["intrinsics"]
+    if (
+        intrinsics is None
+        or intrinsics["status"] != "passed"
+        or camera["image_size"] != list(frame.image_size)
+    ):
+        raise ContractError(
+            diagnostic(
+                "STALE_CALIBRATION",
+                "calibration",
+                "A passing calibration at the source image size is required for an undistorted Work Area view.",
+            )
+        )
+    gray, valid = undistort(
+        frame,
+        np.asarray(intrinsics["K"], dtype=np.float64),
+        np.asarray(intrinsics["dist"], dtype=np.float64),
+    )
+    gray = gray.copy()
+    valid = valid.copy()
+    gray.setflags(write=False)
+    valid.setflags(write=False)
+    return UndistortedPreview(gray, valid)
 
 
 def detect_frame(

@@ -108,8 +108,12 @@ from datumtrace.vision.detection import (
     PixelAnalysis,
     Provenance,
     Rings,
+    UndistortedPreview,
     analyze_frame,
     detect_frame,
+)
+from datumtrace.vision.detection import (
+    undistorted_preview as _undistorted_preview,
 )
 from datumtrace.vision.roi import (
     WorkAreaRaster,
@@ -169,6 +173,7 @@ __all__ = [
     "SingleWorker",
     "Slot",
     "SourceCapture",
+    "UndistortedPreview",
     "Verification",
     "WireDocument",
     "WorkArea",
@@ -205,6 +210,7 @@ __all__ = [
     "resolve_cli_settings",
     "resolve_work_area",
     "strict_json",
+    "undistorted_preview",
     "verify_reference",
     "write_baseline_dxf",
     "write_geometry_dxf",
@@ -250,6 +256,13 @@ def analyze_pixels(
             flat_field=flat_field,
         )
     )
+
+
+def undistorted_preview(
+    frame: Frame, profile: WireDocument
+) -> Result[UndistortedPreview]:
+    """Prepare immutable full-frame pixels for the Work Area editor."""
+    return contract_result(lambda: _undistorted_preview(frame, profile))
 
 
 def detect(

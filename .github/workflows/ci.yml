@@ -20,7 +20,7 @@ jobs:
       - name: Install GUI test dependencies
         run: python -m pip install ".[dev,gui,gui-test]"
       - name: Verify the optional desktop workspace
-        run: python -m pytest -q tests/test_gui_workspace.py
+        run: python -m pytest -q tests/test_gui_workspace.py tests/test_gui_work_area.py
 
   verify:
     runs-on: ubuntu-latest

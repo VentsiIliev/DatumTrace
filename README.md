@@ -27,10 +27,12 @@ The CLI currently provides version and help. Both run headlessly. For a core-onl
 install, use `python -m pip install .`. The optional `gui` extra supplies PySide6,
 and `gui-test` supplies pytest-qt. Start the optional desktop with
 `datumtrace gui`; open a project with `datumtrace gui --project PATH`. The
-workspace supports project creation/opening, original image import, and the
-five-stage calibration wizard. Capture, Work Area editing, detection,
-reconstruction and export actions are shown for workflow orientation and are
-implemented in their later work packages. The wizard reads diagnostic and
-image evidence without opening a camera, then saves only a verified calibration
-profile into the active project. Run `deactivate` to exit the virtual
-environment.
+workspace supports project creation/opening, original image import, a Work Area
+editor with an undistorted view when calibration permits, and the five-stage
+calibration wizard. Work Area drafts are committed as unbound project
+selections unless the operator confirms the verified imaging setup; unbound
+selections remain blocked for metric detection. Capture, detection,
+reconstruction and export are implemented in later work packages. The wizard
+reads diagnostic and image evidence without opening a camera, then saves only a
+verified calibration profile into the active project. Run `deactivate` to exit
+the virtual environment.
