@@ -67,3 +67,21 @@ capture flag. Return an open stream implementing `isOpened()`,
 `get_properties()`, `capture()`, and `close()`. The property snapshot supplies
 `width`, `height`, `fourcc`, and `backend_name`. DatumTrace checks the actual
 mode and closes the stream when diagnostics finish.
+
+## Intrinsics fitting
+
+Use the diagnostics report for the same fixed setup as the calibration images.
+Keep training and hold-out captures in separate directories and retain the
+original encoded images.
+
+```bash
+datumtrace calibrate intrinsics --images training --holdout holdout \
+  --board board.json --camera-diagnostics diagnostics/diagnostics.json -o calibration.json
+```
+
+Supply at least 25 training images, with replacements available for insufficient
+or rejected views, and exactly five independent hold-out images. Use
+`--confirm-fixed-controls` only after confirming that unreadable controls remain
+fixed. The command writes a schema-1 profile, including failed fit evidence when
+available. Plane mapping and reference verification remain unset. The runtime
+checks are in `tests/test_intrinsics.py`.

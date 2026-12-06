@@ -186,7 +186,46 @@ def main(*, open_camera: CameraFactory | None = None) -> None:
     diagnostics.add_argument(
         "--height", type=_positive_int, help="requested frame height in pixels"
     )
+    calibration = commands.add_parser(
+        "calibrate", help="calibrate a declared imaging setup"
+    )
+    stages = calibration.add_subparsers(dest="stage", required=True)
+    intrinsics = stages.add_parser(
+        "intrinsics", help="fit intrinsics and evaluate independent views"
+    )
+    intrinsics.add_argument(
+        "--images", required=True, type=Path, help="directory of training captures"
+    )
+    intrinsics.add_argument(
+        "--holdout",
+        required=True,
+        type=Path,
+        help="directory of five independent hold-out captures",
+    )
+    intrinsics.add_argument(
+        "--board", required=True, type=Path, help="measured board JSON"
+    )
+    intrinsics.add_argument(
+        "--camera-diagnostics",
+        required=True,
+        type=Path,
+        help="diagnostics.json for the capture setup",
+    )
+    intrinsics.add_argument(
+        "--confirm-fixed-controls",
+        action="store_true",
+        help="confirm fixed operation for essential controls with unavailable readbacks",
+    )
+    intrinsics.add_argument(
+        "-o", "--out", required=True, type=Path, help="new calibration profile"
+    )
     args = parser.parse_args()
+    if args.command == "calibrate":
+        from datumtrace.calibration_cli import run_intrinsics
+
+        status = write_diagnostics(run_intrinsics(args), sys.stderr)
+        if status:
+            raise SystemExit(status)
     if args.command == "diagnostics":
         status = _camera_command(args, parser, open_camera)
         if status:

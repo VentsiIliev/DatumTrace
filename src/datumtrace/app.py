@@ -5,6 +5,9 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from datumtrace.calibration import intrinsics
+from datumtrace.calibration.charuco import Board
+from datumtrace.calibration.intrinsics import CalibrationResult, CancelCheck
 from datumtrace.capture import issuance
 from datumtrace.capture.model import Camera, CameraControls, Frame, Size, SourceCapture
 from datumtrace.capture.sources import read_file
@@ -52,14 +55,18 @@ from datumtrace.project.wire import (
     decode_document,
     encode_document,
     read_document,
+    strict_json,
 )
 
 __all__ = [
+    "Board",
+    "CalibrationResult",
     "Camera",
     "CameraControls",
     "CameraDiagnostics",
     "CameraFactory",
     "CameraStream",
+    "CancelCheck",
     "CaptureRecord",
     "CliOverrides",
     "ControlReadback",
@@ -77,6 +84,7 @@ __all__ = [
     "Verification",
     "WireDocument",
     "attest_file_capture",
+    "calibrate_intrinsics",
     "calibration_digest",
     "capture_record",
     "check_capture_evidence",
@@ -96,6 +104,7 @@ __all__ = [
     "read_frame",
     "read_source",
     "resolve_cli_settings",
+    "strict_json",
 ]
 
 
@@ -225,3 +234,30 @@ def diagnose_camera(
         return result
     inspection, details = result.value
     return Ok(inspection, details)
+
+
+def calibrate_intrinsics(
+    training: tuple[Frame, ...],
+    holdout: tuple[Frame, ...],
+    board: Board,
+    *,
+    camera: Camera,
+    created_at: datetime,
+    fixed_controls_confirmed: bool,
+    cancel: CancelCheck | None = None,
+) -> CalibrationResult:
+    """Fit the current camera and evaluate independent hold-out views."""
+    outcome = contract_result(
+        lambda: intrinsics.calibrate_intrinsics(
+            training,
+            holdout,
+            board,
+            camera=camera,
+            created_at=created_at,
+            fixed_controls_confirmed=fixed_controls_confirmed,
+            cancel=cancel,
+        )
+    )
+    if isinstance(outcome, Failure):
+        return CalibrationResult("failed", None, outcome.diagnostics)
+    return outcome.value
