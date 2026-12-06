@@ -19,6 +19,8 @@ python docs/reference/qualification_oracle.py > /tmp/datumtrace-qualification-fi
 
 When wiring a production module, add integration tests that pass these inputs to that module and compare results to the independent oracles. Keep the hardware, end-to-end FreeCAD and desktop checks in the [verification specification](../specs/11-verification.md). In particular, the reference calibration test exercises fixed known camera data, rather than an actual printed-board capture or the final production robust-fit loop.
 
+The installed package's synthetic CAD fitting integration checks live in [`tests/test_reconstruction.py`](../../tests/test_reconstruction.py). They cover no-fit vertex preservation, sharp-line fitting, full-circle fitting and diagnostic polyline fallback. These cases do not replace the physical P1/P2 fixture matrix, independent topology review or manual FreeCAD check.
+
 ## Verification of the specification fixtures
 
 The P0 contract checks were run with CPython 3.11. The combined reference suite was run with the available CPython 3.12 environment using OpenCV 4.11.0, NumPy 1.26.4, SciPy 1.11.4, scikit-image 0.25.2 and ezdxf 1.4.3. That development environment has multiple installed OpenCV distribution records. It is not the isolated single-wheel headless release environment required by the architecture. Rerun the same cases there as part of implementation verification. The local T4 disc result is documented with its observed bias in the [vision algorithms](../specs/17-vision-algorithms.md#locked-t4-circle-investigation).

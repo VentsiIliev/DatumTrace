@@ -51,6 +51,20 @@ from datumtrace.export.review import (
 )
 from datumtrace.geometry.homography import Points
 from datumtrace.geometry.model import WorkArea
+from datumtrace.geometry.reconstruction import (
+    Arc,
+    Candidate,
+    CandidateRing,
+    Circle,
+    Geometry,
+    GeometryStats,
+    Line,
+    Polyline,
+    Primitive,
+)
+from datumtrace.geometry.reconstruction import (
+    reconstruct as _reconstruct,
+)
 from datumtrace.geometry.rings import MetricRing, canonical_metric_rings
 from datumtrace.project.evidence import (
     CaptureRecord,
@@ -100,6 +114,7 @@ from datumtrace.vision.roi import (
 )
 
 __all__ = [
+    "Arc",
     "BaselineDxf",
     "BaselineReview",
     "Board",
@@ -110,7 +125,10 @@ __all__ = [
     "CameraFactory",
     "CameraStream",
     "CancelCheck",
+    "Candidate",
+    "CandidateRing",
     "CaptureRecord",
+    "Circle",
     "CliOverrides",
     "ControlReadback",
     "DetectionResult",
@@ -122,10 +140,15 @@ __all__ = [
     "Failure",
     "FlatField",
     "Frame",
+    "Geometry",
+    "GeometryStats",
+    "Line",
     "MetricRing",
     "Ok",
     "PixelAnalysis",
     "PlaneSetup",
+    "Polyline",
+    "Primitive",
     "Provenance",
     "RawPreviewStats",
     "ReconstructionSettings",
@@ -167,6 +190,7 @@ __all__ = [
     "raw_preview_stats",
     "read_frame",
     "read_source",
+    "reconstruct",
     "resolve_cli_settings",
     "resolve_work_area",
     "strict_json",
@@ -243,6 +267,25 @@ def canonicalize_metric_rings(
     return contract_result(
         lambda: canonical_metric_rings(contours_xy, homography, hull_mm)
     )
+
+
+def reconstruct(
+    rings: Rings,
+    settings: ReconstructionSettings,
+    *,
+    cancel: CancelCheck | None = None,
+) -> Result[Geometry]:
+    """Fit canonical metric rings and validate CAD candidate geometry."""
+    outcome = contract_result(lambda: _reconstruct(rings, settings, cancel=cancel))
+    if isinstance(outcome, Failure):
+        return outcome
+    fallback_diagnostics = tuple(
+        diagnostic("FIT_FALLBACK", "geometry", ring_id=ring_id)
+        for ring_id in outcome.value.stats.fallback_ring_ids
+        if settings.fit_enabled
+    )
+    details = order_diagnostics((*rings.inputs.diagnostics, *fallback_diagnostics))
+    return Ok(outcome.value, details)
 
 
 def write_baseline_dxf(document: WireDocument) -> Result[BaselineDxf]:
