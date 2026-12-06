@@ -119,3 +119,18 @@ The command updates the calibration profile in place. It saves failed
 measurement evidence as well as successful verification. A failed
 verification blocks issuance for that setup. The synthetic runtime cases
 are in `tests/test_reference_verification.py`.
+
+## Work Area geometry and resolution
+
+`datumtrace.geometry.model.WorkArea` is the immutable shared selection value.
+Construct selections with `WorkArea.create`, use `WorkArea.full_frame` for an
+explicit reset, and persist the canonical selection with `to_document()`.
+`datumtrace.app.resolve_work_area` applies explicit selection or reset intent,
+otherwise loads the configured file and requires matching image dimensions,
+imaging signature and pose. A missing selection resolves to a bound full-frame
+selection. An unbound or stale saved selection raises a structured diagnostic;
+it is never replaced implicitly. `rasterize_work_area` returns the half-open
+full-frame crop, selection mask, valid-remap mask, margin-filtered usable mask
+and pixel counts. `boundary_contact` checks foreground samples against the
+selection, image and remap safety bands. Detection and contour extraction are
+added in the subsequent vision issue.

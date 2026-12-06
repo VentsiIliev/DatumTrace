@@ -5,6 +5,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Generic, Literal, NewType, Protocol, TypeAlias, TypeVar
 
+import numpy as np
+from numpy.typing import NDArray
+
 Digest = NewType("Digest", str)
 PointPx: TypeAlias = tuple[float, float]
 PointMm: TypeAlias = tuple[float, float]
@@ -75,6 +78,15 @@ DiagnosticCode: TypeAlias = Literal[
     "COMMIT_DURABILITY_UNKNOWN",
     "INTERNAL_ERROR",
 ]
+
+@dataclass(frozen=True, slots=True)
+class WireDocument:
+    slot: str
+    data: bytes
+    digest: Digest
+
+    def as_dict(self) -> dict[str, object]: ...
+
 _T = TypeVar("_T")
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +236,41 @@ class WorkArea:
     boundary_margin_px: int
     imaging_signature: Digest | None
     pose_id: str | None
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        enabled: bool,
+        coordinate_frame: Literal["undistorted_image_px"] = "undistorted_image_px",
+        image_size: Size,
+        vertices_px: tuple[PointPx, PointPx, PointPx, PointPx],
+        selection_mode: Literal["rectangle", "quadrilateral"] = "quadrilateral",
+        boundary_margin_px: int = 10,
+        imaging_signature: Digest | None = None,
+        pose_id: str | None = None,
+    ) -> WorkArea: ...
+    @classmethod
+    def full_frame(
+        cls,
+        image_size: Size,
+        *,
+        boundary_margin_px: int = 10,
+        imaging_signature: Digest | None = None,
+        pose_id: str | None = None,
+    ) -> WorkArea: ...
+    def to_document(self) -> WireDocument: ...
+    @classmethod
+    def from_document(cls, document: WireDocument) -> WorkArea: ...
+
+@dataclass(frozen=True, slots=True)
+class WorkAreaRaster:
+    bbox_px: BoxPx
+    selected_mask: NDArray[np.bool_]
+    valid_mask: NDArray[np.bool_]
+    usable_mask: NDArray[np.bool_]
+    valid_pixel_count: int
+    selected_fraction: float
 
 @dataclass(frozen=True, slots=True)
 class FlatField:
@@ -467,6 +514,26 @@ def verify_reference(
     verified_at: datetime,
     cancel: CancelCheck | None = None,
 ) -> CalibrationResult: ...
+def rasterize_work_area(
+    area: WorkArea,
+    valid_remap_mask: NDArray[np.bool_],
+) -> WorkAreaRaster: ...
+def boundary_contact(
+    area: WorkArea,
+    points_px: NDArray[np.float64],
+    valid_remap_mask: NDArray[np.bool_],
+) -> bool: ...
+def resolve_work_area(
+    *,
+    image_size: Size,
+    imaging_signature: str,
+    pose_id: str,
+    explicit: WorkArea | None = None,
+    stored_path: Path | None = None,
+    full_frame: bool = False,
+    roi: tuple[int, int, int, int] | None = None,
+    margin_px: int | None = None,
+) -> WorkArea: ...
 def detect(
     frame: Frame,
     profile: CalibrationProfile,

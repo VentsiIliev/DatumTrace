@@ -1,6 +1,7 @@
 """Semantic validation for persisted P0 documents after shape validation."""
 
-from math import ceil, floor, hypot, isfinite
+from math import hypot, isfinite
+from typing import cast
 
 from datumtrace.diagnostics import ContractError, DiagnosticCode, diagnostic
 from datumtrace.project.evidence import (
@@ -25,51 +26,37 @@ def _check(
 
 
 def _work_area(values: JsonObject, artifact: str | None, prefix: str = "") -> None:
-    width, height = values["image_size"]
-    vertices = [tuple(point) for point in values["vertices_px"]]
-    bounded = all(
-        -0.5 <= x <= width - 0.5 and -0.5 <= y <= height - 0.5 for x, y in vertices
-    )
-    if bounded and len(set(vertices)) == 4 and vertices[0] == min(vertices):
-        edges = [
-            (end[0] - start[0], end[1] - start[1])
-            for start, end in zip(vertices, vertices[1:] + vertices[:1])
-        ]
-        cross = [
-            x * next_y - y * next_x
-            for (x, y), (next_x, next_y) in zip(edges, edges[1:] + edges[:1])
-        ]
-        convex = all(turn > 0 for turn in cross)
-        rectangle = all(x == 0 or y == 0 for x, y in edges)
-        full_frame = set(vertices) == {
-            (-0.5, -0.5),
-            (width - 0.5, -0.5),
-            (width - 0.5, height - 0.5),
-            (-0.5, height - 0.5),
-        }
-        if (
-            convex
-            and (rectangle or values["selection_mode"] == "quadrilateral")
-            and (values["enabled"] or full_frame)
-        ):
-            if rectangle:
-                margin = values["boundary_margin_px"]
-                for axis in (0, 1):
-                    bounds = [point[axis] for point in vertices]
-                    _check(
-                        floor(min(bounds) + margin) + 1
-                        <= ceil(max(bounds) - margin) - 1,
-                        "INVALID_WORK_AREA",
-                        prefix + "/boundary_margin_px",
-                        "The margin leaves no usable pixel centers.",
-                        artifact,
-                    )
-            return
+    from datumtrace.geometry.model import PointPx, WorkArea
+
+    try:
+        normalized = WorkArea.create(
+            enabled=values["enabled"],
+            coordinate_frame=values["coordinate_frame"],
+            image_size=tuple(values["image_size"]),
+            selection_mode=values["selection_mode"],
+            vertices_px=cast(
+                tuple[PointPx, PointPx, PointPx, PointPx],
+                tuple(tuple(point) for point in values["vertices_px"]),
+            ),
+            boundary_margin_px=values["boundary_margin_px"],
+            imaging_signature=values["imaging_signature"],
+            pose_id=values["pose_id"],
+        )
+    except (ContractError, TypeError, ValueError) as error:
+        detail = diagnostic(
+            "INVALID_WORK_AREA",
+            "project",
+            str(error),
+            pointer=prefix + "/vertices_px",
+            artifact=artifact,
+        )
+        raise ContractError(detail) from error
     _check(
-        False,
+        normalized.vertices_px
+        == tuple(tuple(point) for point in values["vertices_px"]),
         "INVALID_WORK_AREA",
         prefix + "/vertices_px",
-        "Expected an in-bounds convex selection or the full-frame reset rectangle.",
+        "Persisted vertices must already use canonical winding and start point.",
         artifact,
     )
 

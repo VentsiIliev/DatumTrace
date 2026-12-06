@@ -34,6 +34,7 @@ from datumtrace.diagnostics import (
     exit_code,
     order_diagnostics,
 )
+from datumtrace.geometry.model import WorkArea
 from datumtrace.project.evidence import (
     CaptureRecord,
     Verification,
@@ -59,6 +60,12 @@ from datumtrace.project.wire import (
     encode_document,
     read_document,
     strict_json,
+)
+from datumtrace.vision.roi import (
+    WorkAreaRaster,
+    boundary_contact,
+    rasterize_work_area,
+    resolve_work_area,
 )
 
 __all__ = [
@@ -88,7 +95,10 @@ __all__ = [
     "SourceCapture",
     "Verification",
     "WireDocument",
+    "WorkArea",
+    "WorkAreaRaster",
     "attest_file_capture",
+    "boundary_contact",
     "calibrate_intrinsics",
     "calibrate_plane",
     "calibration_digest",
@@ -106,10 +116,12 @@ __all__ = [
     "load_contract",
     "load_project_settings",
     "order_diagnostics",
+    "rasterize_work_area",
     "raw_preview_stats",
     "read_frame",
     "read_source",
     "resolve_cli_settings",
+    "resolve_work_area",
     "strict_json",
     "verify_reference",
 ]
