@@ -1,0 +1,5 @@
+# DATUMTRACE — agent instructions
+
+Read `docs/specs/00-delivery.md` and `docs/specs/12-roadmap.md` before coding. Read the relevant module spec, contracts and verification spec. Revision 1.2 is proposed: get owner approval of scope-changing decisions before implementing affected tickets. Do not rewrite requirements to satisfy tests. Keep changes small, typed and testable; UI only imports application facade; no Qt in core. Never fabricate hardware results or commit employer assets. Run relevant pytest, Ruff and package build; report actual results, skipped checks and blockers. Preserve source images and measured geometry. Use explicit diagnostics; never silently repair invalid topology. Update ADR and traceability when changing a contract. Start with M0a; inspect repository before modifying files.
+
+Work Area Selection is required MVP scope. For any capture, vision, settings, GUI or detection CLI task, read `docs/specs/15-work-area.md`; its ROI rules override earlier ROI descriptions. Never silently process the full image when a saved selection is stale.
