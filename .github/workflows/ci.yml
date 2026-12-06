@@ -1,0 +1,51 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install development dependencies
+        run: python -m pip install ".[dev]"
+
+      - name: Lint
+        run: python -m ruff check .
+
+      - name: Check contracts and synthetic references
+        run: python -m pytest -q docs/contracts/test_contracts.py docs/reference
+
+      - name: Build source distribution and wheel
+        run: python -m build
+
+      - name: Smoke-test the installed wheel outside the checkout
+        run: |
+          smoke_dir="$(mktemp -d)"
+          python -m venv "$smoke_dir/venv"
+          cd "$smoke_dir"
+          unset DISPLAY WAYLAND_DISPLAY PYTHONPATH
+          ./venv/bin/python -m pip install "$GITHUB_WORKSPACE"/dist/*.whl
+          ./venv/bin/python -m pip check
+          ./venv/bin/python -c 'from importlib.util import find_spec; assert find_spec("PySide6") is None'
+          ./venv/bin/datumtrace --version
+          ./venv/bin/datumtrace --help
+
+      - name: Report skipped verification
+        if: always()
+        run: |
+          {
+            echo '### Checks outside this CI job'
+            echo '- Skipped hardware checks and physical qualification (G1/G2).'
+            echo '- Skipped manual CAD verification in FreeCAD.'
+            echo '- Skipped GUI checks and developer-machine performance measurements.'
+          } >> "$GITHUB_STEP_SUMMARY"
