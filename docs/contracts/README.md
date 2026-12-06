@@ -21,3 +21,49 @@ Baseline: DatumTrace revision 1.3. This package refines the wire and application
 | 5 | Verify handoff behavior before the first downstream consumer integrates. | Run these conformance tests and the M0a package and facade checks. Record any missing runtime checks. |
 
 The full algorithms, UI transitions, physical qualification dataset and release packaging belong to later tickets. When a contract conflicts with an acceptance criterion, fix the contract and its examples through [the decision and traceability records](../specs/02-decisions.md) before implementing.
+
+## Runtime adapters
+
+Use `datumtrace.app.load_contract` for files and `decode_contract` for bytes,
+passing the expected `Slot`. `encode_contract` validates values and produces a
+canonical snapshot with bytes and a SHA-256 digest. Contract failures return
+typed diagnostics. The wheel includes the normative schemas and registry for
+offline use.
+
+Run the runtime checks alongside the specification fixtures with
+`python -m pytest -q docs/contracts/test_contracts.py docs/reference tests`.
+
+## Headless capture diagnostics
+
+On Linux, install `v4l2-ctl` from the system's v4l-utils package to inventory
+control ranges and readbacks. An unavailable readback is reported as unknown.
+
+```bash
+datumtrace diagnostics --device /dev/video0 --out diagnostics
+datumtrace diagnostics --device /dev/video0 --width 640 --height 480 \
+  --capture --out empty-panel
+```
+
+Choose a new output directory. With `--capture`, the command saves the first
+lossless PNG encoding of the acquired image as `capture.png` and records its
+SHA-256 and receipt time in `diagnostics.json`. The report labels the preview
+as raw and uncalibrated. For an empty-panel capture, use the histogram,
+Laplacian variance, and `(p95 − p05) / median` uniformity to inspect the panel.
+A zero median leaves uniformity unavailable. The command creates no calibration
+or verification evidence.
+
+Use `datumtrace.app.read_source` to obtain original file bytes alongside the
+owned grayscale frame. `read_frame` returns the frame only. Attestation and
+camera record issuance require an existing passing profile, matching explicit
+setup and session information, and a valid capture time.
+
+The synthetic capture cases in `tests/test_capture.py` exercise unavailable
+devices and unsupported readback (T25), and file and camera issuance (T42).
+
+A Python launcher can pass `open_camera` to `datumtrace.cli.main` or
+`datumtrace.app.diagnose_camera` to reuse an existing camera class. The factory
+takes the resolved device path, an optional `(width, height)` request, and a
+capture flag. Return an open stream implementing `isOpened()`,
+`get_properties()`, `capture()`, and `close()`. The property snapshot supplies
+`width`, `height`, `fourcc`, and `backend_name`. DatumTrace checks the actual
+mode and closes the stream when diagnostics finish.

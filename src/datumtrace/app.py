@@ -1,0 +1,227 @@
+"""Headless application facade for P0 document and diagnostics adapters."""
+
+import logging
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from datumtrace.capture import issuance
+from datumtrace.capture.model import Camera, CameraControls, Frame, Size, SourceCapture
+from datumtrace.capture.sources import read_file
+from datumtrace.capture.stats import RawPreviewStats, raw_preview_stats
+from datumtrace.capture.v4l2 import (
+    CameraDiagnostics,
+    CameraFactory,
+    CameraStream,
+    ControlReadback,
+    inspect_camera,
+)
+from datumtrace.diagnostics import (
+    ContractError,
+    Diagnostic,
+    DiagnosticCode,
+    Failure,
+    Ok,
+    Result,
+    T,
+    diagnostic,
+    exit_code,
+    order_diagnostics,
+)
+from datumtrace.project.evidence import (
+    CaptureRecord,
+    Verification,
+    calibration_digest,
+    capture_record,
+    check_capture_evidence,
+    check_work_area_binding,
+    imaging_signature,
+)
+from datumtrace.project.semantics import validate_relationships
+from datumtrace.project.settings import (
+    CliOverrides,
+    ResolvedSettings,
+    load_project_settings,
+    resolve_cli_settings,
+)
+from datumtrace.project.wire import (
+    Digest,
+    JsonObject,
+    Slot,
+    WireDocument,
+    decode_document,
+    encode_document,
+    read_document,
+)
+
+__all__ = [
+    "Camera",
+    "CameraControls",
+    "CameraDiagnostics",
+    "CameraFactory",
+    "CameraStream",
+    "CaptureRecord",
+    "CliOverrides",
+    "ControlReadback",
+    "Diagnostic",
+    "DiagnosticCode",
+    "Digest",
+    "Failure",
+    "Frame",
+    "Ok",
+    "RawPreviewStats",
+    "ResolvedSettings",
+    "Result",
+    "Slot",
+    "SourceCapture",
+    "Verification",
+    "WireDocument",
+    "attest_file_capture",
+    "calibration_digest",
+    "capture_record",
+    "check_capture_evidence",
+    "check_work_area_binding",
+    "contract_result",
+    "decode_contract",
+    "diagnose_camera",
+    "diagnostic",
+    "encode_contract",
+    "exit_code",
+    "imaging_signature",
+    "issue_camera_capture",
+    "load_contract",
+    "load_project_settings",
+    "order_diagnostics",
+    "raw_preview_stats",
+    "read_frame",
+    "read_source",
+    "resolve_cli_settings",
+]
+
+
+def contract_result(operation: Callable[[], T]) -> Result[T]:
+    """Adapt a contract failure to the shared facade result."""
+    try:
+        return Ok(operation())
+    except ContractError as error:
+        return Failure((error.detail,))
+    except Exception:
+        logging.getLogger(__name__).debug(
+            "Unexpected contract adapter failure", exc_info=True
+        )
+        return Failure((diagnostic("INTERNAL_ERROR", "app"),))
+
+
+def load_contract(slot: Slot, path: Path) -> Result[WireDocument]:
+    def load() -> WireDocument:
+        document = read_document(slot, path)
+        validate_relationships(document, artifact=str(path))
+        return document
+
+    return contract_result(load)
+
+
+def decode_contract(slot: Slot, data: bytes) -> Result[WireDocument]:
+    def decode() -> WireDocument:
+        document = decode_document(slot, data)
+        validate_relationships(document)
+        return document
+
+    return contract_result(decode)
+
+
+def encode_contract(slot: Slot, values: JsonObject) -> Result[WireDocument]:
+    def encode() -> WireDocument:
+        document = encode_document(slot, values)
+        validate_relationships(document)
+        return document
+
+    return contract_result(encode)
+
+
+def read_source(path: Path, *, source_id: str) -> Result[SourceCapture]:
+    """Read an immutable frame and its unchanged encoded source."""
+    return contract_result(lambda: read_file(path, source_id=source_id))
+
+
+def read_frame(path: Path, *, source_id: str) -> Result[Frame]:
+    """Read a frame without inferring capture time or setup from metadata."""
+    return contract_result(lambda: read_file(path, source_id=source_id).frame)
+
+
+def attest_file_capture(
+    frame: Frame,
+    profile: WireDocument,
+    *,
+    session_id: str,
+    captured_at: datetime,
+    confirmed: bool,
+    now: datetime,
+) -> Result[CaptureRecord]:
+    return contract_result(
+        lambda: issuance.attest_file_capture(
+            frame,
+            profile,
+            session_id=session_id,
+            captured_at=captured_at,
+            confirmed=confirmed,
+            now=now,
+        )
+    )
+
+
+def issue_camera_capture(
+    frame: Frame,
+    profile: WireDocument,
+    *,
+    live_camera: Camera,
+    session_id: str,
+    pose_id: str,
+    fixed_controls_confirmed: bool,
+    now: datetime,
+) -> Result[CaptureRecord]:
+    return contract_result(
+        lambda: issuance.issue_camera_capture(
+            frame,
+            profile,
+            live_camera=live_camera,
+            session_id=session_id,
+            pose_id=pose_id,
+            fixed_controls_confirmed=fixed_controls_confirmed,
+            now=now,
+        )
+    )
+
+
+def diagnose_camera(
+    device: Path,
+    *,
+    requested_size: Size | None = None,
+    capture: bool = False,
+    clock: Callable[[], datetime],
+    open_camera: CameraFactory | None = None,
+) -> Result[CameraDiagnostics]:
+    if requested_size is not None and (
+        len(requested_size) != 2
+        or any(type(value) is not int or value <= 0 for value in requested_size)
+    ):
+        return Failure(
+            (
+                diagnostic(
+                    "INVALID_ARGUMENT", "cli", "Expected a positive width and height."
+                ),
+            )
+        )
+    result = contract_result(
+        lambda: inspect_camera(
+            device,
+            requested_size=requested_size,
+            capture=capture,
+            clock=clock,
+            open_camera=open_camera,
+        )
+    )
+    if isinstance(result, Failure):
+        return result
+    inspection, details = result.value
+    return Ok(inspection, details)
