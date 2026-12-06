@@ -20,6 +20,7 @@ from datumtrace.capture.model import Camera, CameraControls, Frame, Size, Source
 from datumtrace.capture.sources import read_file
 from datumtrace.capture.stats import RawPreviewStats, raw_preview_stats
 from datumtrace.capture.v4l2 import (
+    CameraDevice,
     CameraDiagnostics,
     CameraFactory,
     CameraPreview,
@@ -27,6 +28,7 @@ from datumtrace.capture.v4l2 import (
     ControlReadback,
     LiveCamera,
     inspect_camera,
+    list_camera_devices,
 )
 from datumtrace.diagnostics import (
     ContractError,
@@ -137,6 +139,7 @@ __all__ = [
     "CalibrationResult",
     "Camera",
     "CameraControls",
+    "CameraDevice",
     "CameraDiagnostics",
     "CameraFactory",
     "CameraPreview",
@@ -207,6 +210,7 @@ __all__ = [
     "exit_code",
     "imaging_signature",
     "issue_camera_capture",
+    "list_camera_devices",
     "load_contract",
     "load_project_review",
     "load_project_settings",

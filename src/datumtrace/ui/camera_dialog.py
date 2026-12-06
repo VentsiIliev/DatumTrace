@@ -7,6 +7,7 @@ from typing import TypeVar, cast
 from PySide6.QtCore import QSettings, Qt, QTimer  # type: ignore[import-not-found]
 from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
 from PySide6.QtWidgets import (  # type: ignore[import-not-found]
+    QComboBox,
     QDialog,
     QFormLayout,
     QHBoxLayout,
@@ -50,9 +51,15 @@ class CameraDialog(QDialog):
         self._saved = False
         self._edit_pending = False
         self._capture_revision: int | None = None
-        self.device = QLineEdit(
-            str(preferences.value("camera_device", "/dev/video0")), self
+        self.device = QComboBox(self)
+        self.device.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
+        self.device.setMinimumContentsLength(22)
+        self.device_path = QLineEdit(self)
+        self.device_path.setPlaceholderText("/dev/video0")
+        self.refresh_button = QPushButton("Refresh", self)
+        self.refresh_button.clicked.connect(self._refresh_devices)
         self.width_px = self._size_field("camera_width")
         self.height_px = self._size_field("camera_height")
         self.preview = QLabel("Start the camera to see the live image.", self)
@@ -81,18 +88,25 @@ class CameraDialog(QDialog):
         self.close_button.clicked.connect(self.reject)
         for button in (
             self.connect_button,
+            self.refresh_button,
             self.capture_button,
             self.area_button,
             self.close_button,
         ):
             button.setAutoDefault(False)
-        form = QFormLayout()
-        form.addRow("V4L2 device", self.device)
+        self._form = QFormLayout()
+        devices = QHBoxLayout()
+        devices.addWidget(self.device, 1)
+        devices.addWidget(self.refresh_button)
+        self._form.addRow("Camera", devices)
+        self._form.addRow("V4L2 device path", self.device_path)
+        self.device.currentIndexChanged.connect(self._sync_device_path)
+        self._form.setRowVisible(self.device_path, False)
         size = QHBoxLayout()
         size.addWidget(self.width_px)
         size.addWidget(QLabel("×", self))
         size.addWidget(self.height_px)
-        form.addRow("Capture size (px)", size)
+        self._form.addRow("Capture size (px)", size)
         actions = QHBoxLayout()
         actions.addWidget(self.connect_button)
         actions.addWidget(self.capture_button)
@@ -100,7 +114,7 @@ class CameraDialog(QDialog):
         actions.addStretch()
         actions.addWidget(self.close_button)
         layout = QVBoxLayout(self)
-        layout.addLayout(form)
+        layout.addLayout(self._form)
         layout.addWidget(self.preview, 1)
         layout.addWidget(self.status)
         layout.addLayout(actions)
@@ -108,6 +122,46 @@ class CameraDialog(QDialog):
         self._poll.setInterval(33)
         self._poll.timeout.connect(self._step)
         self._poll.start()
+        self._find_devices(str(preferences.value("camera_device", "")))
+
+    def _selected_path(self) -> str:
+        path = self.device.currentData()
+        return self.device_path.text().strip() if path is None else str(path)
+
+    def _sync_device_path(self) -> None:
+        self._form.setRowVisible(self.device_path, self.device.currentData() is None)
+        self.device.setToolTip(self._selected_path())
+
+    def _refresh_devices(self) -> None:
+        self._find_devices(self._selected_path())
+
+    def _find_devices(self, selected_path: str) -> None:
+        self.status.setText("Looking for V4L2 cameras…")
+
+        def populate(devices: tuple[app.CameraDevice, ...]) -> None:
+            self.device.blockSignals(True)
+            try:
+                self.device.clear()
+                for camera in devices:
+                    self.device.addItem(
+                        f"{camera.name} ({camera.path.name})", str(camera.path)
+                    )
+                self.device.addItem("Enter device path manually…")
+                index = self.device.findData(selected_path)
+                if index < 0 and selected_path:
+                    self.device_path.setText(selected_path)
+                    index = self.device.count() - 1
+                self.device.setCurrentIndex(max(0, index))
+            finally:
+                self.device.blockSignals(False)
+            self._sync_device_path()
+            self.status.setText(
+                "Choose a camera and click Start camera."
+                if devices
+                else "No cameras found. Connect a camera and refresh, or enter its V4L2 path."
+            )
+
+        self._submit(app.list_camera_devices, populate)
         self._refresh_actions()
 
     def _size_field(self, key: str) -> QSpinBox:
@@ -122,6 +176,8 @@ class CameraDialog(QDialog):
         stopping = self._disconnecting or self._exit_requested
         editable = not active and self._complete is None and not stopping
         self.device.setEnabled(editable)
+        self.device_path.setEnabled(editable)
+        self.refresh_button.setEnabled(editable)
         self.width_px.setEnabled(editable)
         self.height_px.setEnabled(editable)
         self.connect_button.setText("Stop camera" if active else "Start camera")
@@ -169,11 +225,11 @@ class CameraDialog(QDialog):
             self._disconnecting = True
             self.status.setText("Stopping camera…")
         else:
-            device = self.device.text().strip()
+            device = self._selected_path()
             width, height = self.width_px.value(), self.height_px.value()
             if not device.startswith("/dev/") or bool(width) != bool(height):
                 self.status.setText(
-                    "Enter a /dev/ camera path and set both dimensions or leave both at Default."
+                    "Select a camera or enter a /dev/ path. Set both dimensions or leave both at Default."
                 )
                 return
             self.status.setText("Opening camera…")
@@ -189,7 +245,7 @@ class CameraDialog(QDialog):
             self._camera_error(self._diagnostics(result))
             return
         self._camera = result.value
-        self._preferences.setValue("camera_device", self.device.text().strip())
+        self._preferences.setValue("camera_device", str(result.value.device))
         self._preferences.setValue("camera_width", self.width_px.value())
         self._preferences.setValue("camera_height", self.height_px.value())
         width, height = result.value.image_size

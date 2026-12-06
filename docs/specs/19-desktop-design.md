@@ -18,7 +18,9 @@ Use logical Qt coordinates. At 1280 × 820, place a top command bar and a bottom
 
 The workspace **Capture** dialog supports raw live preview and project acquisition.
 Camera I/O and PNG encoding run on the serial workspace worker with at most one
-pending frame operation. The operator explicitly starts the selected device and
+pending frame operation. A refreshable dropdown lists V4L2 image-capture devices
+by name and prefers stable device paths. An explicit path can also be entered.
+The operator explicitly starts the selected device and
 can preview before opening a project. With a project open, repeated captures
 share one acquisition session until Stop or Close. Each shot commits a new source
 generation and invalidates derived rings, reports, and review. Work Area editing

@@ -175,6 +175,11 @@ def test_camera_dialog_previews_saves_freezes_and_releases(
 
     monkeypatch.setattr(v4l2, "_device_path", lambda device: device)
     monkeypatch.setattr(v4l2, "_OpenCVStream", open_stream)
+    cameras = [
+        app.CameraDevice(Path("/dev/video0"), "Built-in camera"),
+        app.CameraDevice(Path("/dev/v4l/by-path/fixture"), "Rig camera"),
+    ]
+    monkeypatch.setattr(app, "list_camera_devices", lambda: tuple(cameras))
     preferences = QSettings(str(tmp_path / "camera.ini"), QSettings.Format.IniFormat)
     root = tmp_path / "project"
     store = ProjectStore.create(root, created_at=datetime.now(UTC))
@@ -196,6 +201,8 @@ def test_camera_dialog_previews_saves_freezes_and_releases(
     )
     try:
         preview_only.show()
+        until(preview_only.connect_button.isEnabled)
+        assert preview_only.device.currentText() == "Built-in camera (video0)"
         preview_only.connect_button.click()
         until(
             lambda: (
@@ -209,9 +216,24 @@ def test_camera_dialog_previews_saves_freezes_and_releases(
         until(lambda: not preview_only.isVisible() and streams[0].closed)
 
         dialog.show()
-        dialog.device.setText("/dev/v4l/by-path/fixture")
+        until(dialog.connect_button.isEnabled)
+        dialog.device.setCurrentIndex(1)
+        assert dialog.device.currentText() == "Rig camera (fixture)"
+        cameras.clear()
+        dialog.refresh_button.click()
+        until(dialog.connect_button.isEnabled)
+        assert dialog.device_path.isVisible()
+        assert dialog.device_path.text() == "/dev/v4l/by-path/fixture"
+        assert "No cameras found" in dialog.status.text()
+        cameras.append(app.CameraDevice(Path("/dev/v4l/by-path/fixture"), "Rig camera"))
+        dialog.refresh_button.click()
+        until(dialog.connect_button.isEnabled)
+        assert not dialog.device_path.isVisible()
+        assert dialog.device.currentText() == "Rig camera (fixture)"
         dialog.connect_button.click()
         until(dialog.capture_button.isEnabled)
+        assert not dialog.device.isEnabled()
+        assert not dialog.refresh_button.isEnabled()
         assert dialog.preview.pixmap() is not None
         assert len(streams) == 2
         dialog.capture_button.click()

@@ -209,6 +209,11 @@ class CameraPreview:
     image_size: Size
     gray8: bytes
 
+@dataclass(frozen=True, slots=True)
+class CameraDevice:
+    path: Path
+    name: str
+
 class CameraStream(Protocol):
     def isOpened(self) -> bool: ...
     def get_properties(self) -> Mapping[str, object]: ...
@@ -632,6 +637,7 @@ class ExportResult:
     diagnostics: tuple[Diagnostic, ...]
 
 def read_frame(path: Path, *, source_id: str) -> Result[Frame]: ...
+def list_camera_devices(dev_root: Path = Path("/dev")) -> tuple[CameraDevice, ...]: ...
 def open_live_camera(
     device: Path,
     *,

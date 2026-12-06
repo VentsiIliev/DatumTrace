@@ -494,3 +494,39 @@ def test_live_camera_saves_repeated_raw_captures_in_one_session(fake_camera, tmp
         assert reopened.value.session_id != camera.session_id
     finally:
         reopened.value.close()
+
+
+def test_list_cameras_uses_per_node_capabilities_and_prefers_stable_alias(
+    tmp_path, monkeypatch
+):
+    dev = tmp_path / "dev"
+    by_path = dev / "v4l" / "by-path"
+    by_id = dev / "v4l" / "by-id"
+    by_path.mkdir(parents=True)
+    by_id.mkdir(parents=True)
+    for number in range(3):
+        (dev / f"video{number}").write_bytes(bytes([number]))
+    alias = by_path / "usb-port-video-index0"
+    alias.symlink_to(dev / "video0")
+    (by_id / "camera-video-index0").symlink_to(dev / "video0")
+    (by_path / "usb-port-video-index1").symlink_to(dev / "video1")
+    (by_path / "unplugged-camera").symlink_to(dev / "video9")
+    monkeypatch.setattr(v4l2, "_device_path", lambda path: path)
+
+    def query_capabilities(descriptor, request, data):
+        from os import read
+
+        assert request == 0x80685600
+        assert len(data) == 104
+        number = read(descriptor, 1)[0]
+        if number == 2:
+            return v4l2._CAPABILITY.pack(b"legacy", b"Other Camera", b"", 0, 1, 0)
+        return v4l2._CAPABILITY.pack(
+            b"uvcvideo", b"USB Camera", b"", 0, 0x80800001, (1, 0x00800000)[number]
+        )
+
+    monkeypatch.setattr(v4l2, "ioctl", query_capabilities)
+    assert v4l2.list_camera_devices(dev) == (
+        app.CameraDevice(alias, "USB Camera"),
+        app.CameraDevice(dev / "video2", "Other Camera"),
+    )

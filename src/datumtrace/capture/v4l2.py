@@ -1,11 +1,14 @@
 """Linux V4L2 inventory, negotiated capture, and raw diagnostics."""
 
+import os
 import re
 import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from fcntl import ioctl
 from pathlib import Path
+from struct import Struct
 from subprocess import TimeoutExpired, run
 from typing import Protocol, TypeAlias
 from uuid import uuid4
@@ -34,6 +37,58 @@ _FLAGS = re.compile(r"\bflags=(.*)$")
 _RAW_FORMATS = frozenset(
     {"YUYV", "UYVY", "GREY", "RGB3", "BGR3", "NV12", "NV21", "YU12", "YV12"}
 )
+
+# Linux videodev2.h, using the asm-generic ioctl encoding.
+_CAPABILITY = Struct("=16s32s32sIII12x")
+_QUERYCAP = (2 << 30) | (_CAPABILITY.size << 16) | (ord("V") << 8)
+_VIDEO_CAPTURE = 0x00000001 | 0x00001000
+_DEVICE_CAPS = 0x80000000
+
+
+@dataclass(frozen=True, slots=True)
+class CameraDevice:
+    path: Path
+    name: str
+
+
+def _capture_name(node: Path) -> str | None:
+    try:
+        descriptor = os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            data = ioctl(descriptor, _QUERYCAP, bytes(_CAPABILITY.size))
+        finally:
+            os.close(descriptor)
+    except OSError:
+        return None
+    _, card, _, _, capabilities, device_caps = _CAPABILITY.unpack(data)
+    flags = device_caps if capabilities & _DEVICE_CAPS else capabilities
+    if not flags & _VIDEO_CAPTURE:
+        return None
+    return (
+        card.split(b"\0", 1)[0].decode("utf-8", errors="replace").strip() or node.name
+    )
+
+
+def list_camera_devices(dev_root: Path = Path("/dev")) -> tuple[CameraDevice, ...]:
+    """Query image-capture nodes without starting streams or changing modes."""
+    aliases: dict[Path, Path] = {}
+    for folder in ("by-path", "by-id"):
+        for alias in sorted((dev_root / "v4l" / folder).glob("*")):
+            try:
+                aliases.setdefault(alias.resolve(strict=True), alias)
+            except (OSError, RuntimeError):
+                continue
+
+    devices = []
+    for candidate in sorted(dev_root.glob("video[0-9]*")):
+        try:
+            node = _device_path(candidate)
+        except ContractError:
+            continue
+        name = _capture_name(node)
+        if name is not None:
+            devices.append(CameraDevice(aliases.get(node, node), name))
+    return tuple(devices)
 
 
 @dataclass(frozen=True, slots=True)

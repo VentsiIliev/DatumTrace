@@ -37,9 +37,10 @@ profile into the active project.
 
 ## Live camera
 
-Run `datumtrace gui` with the `gui` extra installed. Choose **Capture**, enter
-the camera's V4L2 path, and click **Start camera**. Use `v4l2-ctl --list-devices`
-or `ls /dev/v4l/by-path/` to identify the camera. Leave both size fields at
+Run `datumtrace gui` with the `gui` extra installed. Choose **Capture**, select
+a camera from the dropdown, and click **Start camera**. Use **Refresh** after
+connecting a device, or choose **Enter device path manually…** to use an explicit
+V4L2 path. Leave both size fields at
 **Default** to use the driver mode, or set both to request a specific resolution.
 The dialog shows the negotiated mode and remembers the device and requested size.
 
