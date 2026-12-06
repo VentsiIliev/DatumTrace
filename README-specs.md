@@ -1,21 +1,9 @@
-# DATUMTRACE specification set
+# DatumTrace engineering specifications
 
-Start with AGENTS.md. These are documentation files, not implementation. Source: ContourCAD Engineering Plan, 5 December 2026; revised 6 December 2026. Original diagrams remain in the original document; textual specifications capture their behavior.
+Start with [AGENTS.md](AGENTS.md) and [the revision 1.3 delivery baseline](docs/specs/00-delivery.md). The Markdown specifications control implementation. The [revision 1.3 Word plan](docs/DatumTrace%20Engineering%20Plan%20v1.3.docx) is the consolidated engineering overview. The [revision 1.2 plan](docs/DatumTrace%20Engineering%20Plan%20v1.2.docx) is the historical source for the original diagrams.
 
-- [ 00-delivery ](docs/specs/00-delivery.md)
-- [ 01-scope ](docs/specs/01-scope.md)
-- [ 02-decisions ](docs/specs/02-decisions.md)
-- [ 03-architecture ](docs/specs/03-architecture.md)
-- [ 04-contracts ](docs/specs/04-contracts.md)
-- [ 05-calibration ](docs/specs/05-calibration.md)
-- [ 06-vision ](docs/specs/06-vision.md)
-- [ 07-reconstruction ](docs/specs/07-reconstruction.md)
-- [ 08-error-budget ](docs/specs/08-error-budget.md)
-- [ 09-ui ](docs/specs/09-ui.md)
-- [ 10-cli ](docs/specs/10-cli.md)
-- [ 11-verification ](docs/specs/11-verification.md)
-- [ 12-roadmap ](docs/specs/12-roadmap.md)
-- [ 13-risks ](docs/specs/13-risks.md)
-- [ 14-delivery ](docs/specs/14-delivery.md)
-
-- [15-work-area](docs/specs/15-work-area.md) — normative ROI specification (revision 1.2).
+- [Scope and acceptance](docs/specs/01-scope.md) · [Decisions](docs/specs/02-decisions.md) · [Architecture](docs/specs/03-architecture.md)
+- [Data contracts](docs/specs/04-contracts.md) · [Calibration](docs/specs/05-calibration.md) · [Vision](docs/specs/06-vision.md)
+- [Reconstruction](docs/specs/07-reconstruction.md) · [Error budget](docs/specs/08-error-budget.md) · [Desktop UI](docs/specs/09-ui.md)
+- [CLI and storage](docs/specs/10-cli.md) · [Verification and traceability](docs/specs/11-verification.md) · [Roadmap](docs/specs/12-roadmap.md)
+- [Risks](docs/specs/13-risks.md) · [Release deliverables](docs/specs/14-delivery.md) · [Work Area Selection](docs/specs/15-work-area.md)

@@ -1,92 +1,62 @@
-# DATUMTRACE | Contracts
+# Data and stage contracts
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
-## Normative interface additions (proposed)
-Public application operations: `calibrate_intrinsics(images, board) -> CalibrationProfile`, `calibrate_plane(frame, profile) -> CalibrationProfile`, `verify_reference(frame, profile, length_mm) -> CalibrationProfile`, `detect(frame, profile, settings) -> DetectionResult`, `reconstruct(rings, settings) -> GeometryResult`, `export_dxf(geometry, path, overwrite=False) -> ExportResult`. Exact Python type names may be refined in a contract-only PR before consumers are built. DetectionResult includes metric rings, diagnostics, overlay and provenance. All coordinates float64; image arrays uint8 grayscale; WorkArea follows the revision 1.2 contract below. Convert row/column contour output to x/y and add ROI offset once. Rings contain at least three distinct finite vertices; implicit closure (no duplicated terminal vertex), closed=true, unique nonnegative integer id, parent null only at depth zero; parent is smallest containing ring. Roles follow depth parity. Normalize winding and rotate to lexicographically smallest point; sort rings by depth then canonical coordinates, assign stable ids. Reject touching or crossing boundaries. JSON UTF-8, sorted keys, compact separators, LF terminal newline, no NaN/Inf; preserve full float precision; normalize negative zero. Hash original bytes with SHA-256. Geometry JSON excludes timestamps, machine paths and timings. Reject unsupported schema versions and unknown required enum values; never silently migrate. Profile has explicit intrinsics/plane/verification statuses; incomplete profiles may be persisted but never qualify for metric export. Store measured board dimensions, camera controls, valid hull, residuals, session verification and capture provenance. Existing illustrative JSON values are not valid fixtures. Stage 3 accepts independently supplied metric fixtures, but production output must distinguish synthetic/unverified provenance from verified capture. No fake valid calibration.
+## Operations and frames
 
-## Revision 1.2 — work area amendment
+The facade exposes `calibrate_intrinsics(training, holdout, board)`, `calibrate_plane(frame, intrinsics, board, setup)`, `verify_reference(frame, candidate, reference, session)`, `detect(frame, profile, settings, *, work_area=None)`, `reconstruct(rings, settings)` and `export_dxf(geometry, request)`. Calibration operations return stage-appropriate profiles. Detection returns rings or blocking diagnostics, plus an available overlay and provenance. Reconstruction returns candidate primitives grouped by original ring ID with validation statistics. Export returns publication status, output hashes, bounds and audit result. A typed diagnostic has `code`, `severity` (`info|warning|error`), `stage`, `message`, and `review_required`. Optional `ring_id` and `region_px` locate the issue. Stages never share writable arrays.
 
-Replace rectangular-only ROI contract with immutable WorkArea from `15-work-area.md`: schema 1, image size, full undistorted pixel vertices, selection mode, margin, imaging signature and enabled flag. `detect(frame, profile, settings, *, work_area=None)` receives resolved immutable selection. `settings.work_area_path` replaces `roi` in new writers; legacy rectangle import only as specified. `rings.json` and reports carry effective selection and hash. Crop offsets restored once; stage 3 never applies ROI.
+Frame fields are the copied H × W uint8 grayscale image, source kind (`camera|file|synthetic`), source ID, negotiated dimensions, acquisition time when known and SHA-256 of the original encoded bytes when persisted. Preserve original bytes separately. Coordinates are finite float64 pairs. Raw and undistorted images use integer pixel centers, x right and y down. Undistortion uses unchanged K. H maps full-size undistorted (x, y) into millimetres, x right and y up, with the board origin at its lower left. Restore the crop offset once before H. Translate once from the plane frame into the CAD frame.
 
-## Original plan reference
+## File conventions
 
-# 4. Interfaces and data contracts
+Each top-level file object carries integer `schema: 1`. Every field listed below is required unless marked optional or nullable. Unknown keys and enum members in normative objects, duplicate keys, invalid types, unsupported schemas and nonfinite numbers fail validation. Exception for explicit legacy Work Area import is in [Work Area](15-work-area.md). Hash format is 64 lowercase hex characters. Arrays preserve order. Use UTF-8 compact JSON with lexicographically sorted keys, one trailing LF, full float64 round-trip precision and normalized negative zero. Normalize integers versus floats according to the field type before serializing. Timestamps are UTC RFC 3339 strings. Null status fields are explicit. Hash original source bytes directly and normalized JSON objects using the canonical serialization. Effective input hashes exclude paths, timings, report prose and UI state. Profile file bytes can additionally be recorded in the report.
 
-All data crossing a module boundary is an immutable typed object (frozen dataclass), so workers can return results to the UI thread without sharing state.
+### `board.json` and `calibration.json`
 
-Repository layout
+Board fields: positive integers `squares_x` and `squares_y`; positive millimetre floats `square_x_mm`, `square_y_mm`, `marker_mm` (less than either pitch); `dictionary` string; `measurement_id` string. Measure both pitch axes. The MVP board uses 12 × 9 squares, nominal pitch 20 mm, nominal marker side 15 mm and DICT_5X5_100. Record the measured pitches and independent board measurement evidence.
 
-```
-datumtrace/
-  pyproject.toml, README.md, LICENSE
-  docs/            design notes, figures, results
-  data/            sample photos, calibration profile, reference_measurements.csv
-  src/datumtrace/
-    app/           controller.py, jobs.py, events.py
-    ui/            main_window.py, workspace.py, wizard.py, export_dialog.py, theme.py
-    capture/       sources.py (CameraSource, FileSource)
-    calibration/   intrinsics.py, plane.py, quality.py
-    vision/        undistort.py, segment.py, contours.py
-    geometry/      model.py, simplify.py, fit.py, validate.py, transform.py
-    export/        dxf.py
-    project/       storage.py, schema.py
-    report/        overlay.py, accuracy.py
-    cli.py
-  tests/           unit, fixtures, roundtrip, ui smoke
-```
+| Profile key | Value |
+| --- | --- |
+| `camera` | `source_id` string, `image_size` [width,height] positive integers, `controls` object, `undistortion` literal `same_k_bilinear_v1`. The controls object contains `focus`, `focus_auto`, `exposure`, `exposure_auto`, `gain`, `white_balance`, `white_balance_auto`. Unknown readbacks are null. Numeric values use native device units and auto flags are booleans. |
+| `board` | Board object above. |
+| `intrinsics` | Null before fitting, otherwise `K` finite 3 × 3, `dist` five finite coefficients ordered k1,k2,p1,p2,k3, `training_sha256`, `holdout_sha256` arrays of final input hashes, `excluded_sha256` array, `training_rms_px`, `holdout_rms_px` nonnegative floats, `status` `passed\|failed`. |
+| `plane` | Null before mapping, otherwise `H` finite 3 × 3, `image_sha256`, integer arrays `training_ids`, `inlier_ids`, `holdout_ids`, `holdout_errors_mm` array in hold-out ID order, `hull_mm` convex vertex array, `pose_id` string, `board_plane_offset_mm` signed float, `status` `passed\|failed`. Failed fits may use null H, hull and errors. |
+| `verification` | Null before verification, otherwise the verification record below. |
+| `created_at` | Profile creation timestamp. |
 
-Core data objects
+For a failed intrinsics fit, K, dist and missing RMS values may be null. Passing profiles require valid matrices, consistent dimensional metadata and the calibration gates in [Calibration](05-calibration.md). Calibration digest hashes the canonical camera, board, intrinsics and plane fields plus schema. Verification digest hashes the canonical verification record independently of the calibration digest.
 
-| Object | Fields | Produced by | Consumed by |
-| --- | --- | --- | --- |
-| Frame | image (H x W uint8), source_id, width, height, timestamp | capture | calibration, vision |
-| CalibrationProfile | K (3x3), dist (5), image_size, rms_px, H (3x3, image to mm), plane_residuals_mm, board_spec, created_at | calibration | vision, geometry |
-| Mask | binary image, threshold, polarity, roi | vision.segment | vision.contours |
-| Ring | points_px (N x 2, subpixel), role (outer or hole), parent_id, closed | vision.contours | geometry |
-| MetricRing | points_mm (N x 2), role, parent_id, area_mm2, perimeter_mm | geometry.transform | simplify, fit, validate |
-| Primitive | kind (line, arc, circle, polyline), params, max_residual_mm, source_ring_id | geometry.fit | export |
-| GeometryResult | rings, primitives, warnings, stats (vertex count before and after, max deviation) | geometry | ui, export, report |
-| ExportResult | path, units, bounds_mm, entity_counts, audit_ok | export | ui, cli |
-| Settings | threshold, polarity, roi, min_area_mm2, tolerance_mm, fit_enabled, corner_angle_deg, origin_mode | ui, cli | all stages |
+The session verification record carries `session_id`, `pose_id`, `calibration_sha256`, `reference_sha256`, `reference_image_sha256`, `reference_id`, `feature_id`, `reference_mm` (positive), `measured_mm` (positive or null), `verified_at` and `status` (`passed|failed|stale`). A passed record requires measured value and residual ≤ 0.30 mm. For an eligible capture the archive stores the passed record and capture timestamp together. A change to the live profile does not modify an archived record.
 
-Dependency rule. geometry, calibration and export never import Qt. ui imports app only. app calls the other packages through small functions that take and return the objects above.
+`reference.json` contains `reference_id`, `feature_id`, `kind: "rectangle_long_side"`, `length_mm` and `short_side_mm` with `length_mm > short_side_mm > 0`, and `measurement_id` identifying the independent measurement. The short-side value disambiguates the artifact and is recorded in evidence.
 
-Coordinate frames
+### Settings, Work Area and project manifest
 
-| Frame | Origin and axes | Used for |
-| --- | --- | --- |
-| Image frame | Top-left, x right, y down, pixels (subpixel floats) | overlays, mask |
-| Undistorted image frame | Same, after remap with K and dist | contour extraction |
-| Plane frame | Board origin, x right, y up, millimetres, from H | metric geometry |
-| CAD frame | Part bounding box lower-left, x right, y up, millimetres | DXF output |
+`settings.json` fields and defaults are in [CLI and storage](10-cli.md). `work_area.json` is defined in [Work Area](15-work-area.md). The project manifest stores `revision` (nonnegative integer), `created_at`, project-root-relative `source_path`, `profile_path`, `settings_path`, `work_area_path`, `rings_path`, `report_path` (nullable strings) and `review_sha256` (nullable hash). A manifest Work Area path and the settings reference must agree. See the [commit protocol](10-cli.md).
 
-Transforms: undistortion once at the start; image to plane by H; plane to CAD by one translation. The y flip lives only in H construction (board model has y up); no other module flips axes. Scale is never applied twice after rectification.
+### `rings.json`
 
-calibration.json (schema version 1)
+Root keys are `schema`, `frame: "plane_mm"`, `inputs` and `rings`. Inputs contain:
 
-```
-{
-  "schema": 1,
-  "camera": {"id": "cam0", "width": 2592, "height": 1944, "focus_locked": true},
-  "intrinsics": {"K": [[0,0,0],[0,0,0],[0,0,1]], "dist": [0,0,0,0,0], "rms_px": 0.0, "views": 25},
-  "plane": {"H": [[1,0,0],[0,1,0],[0,0,1]], "board": {"squares_x": 12, "squares_y": 9, "square_mm": 20.0, "marker_mm": 15.0, "dictionary": "DICT_5X5_100"}, "verification_mm": {"reference": 0.0, "measured": 0.0}},
-  "created_at": "2026-12-05T00:00:00Z"
-}
+- `kind` is `verified_capture|unverified|synthetic`. `image_sha256`, `calibration_sha256`, `verification`, `captured_at` and `work_area` are nullable for independent inputs. Verified capture requires all five, with a matching passed record, capture timestamp at or after verification, and the same session and pose at capture. Match inputs.calibration_sha256 to verification.calibration_sha256 and work_area.pose_id to verification.pose_id.
+- `work_area_sha256` (null iff `work_area` is null), `flat_field_sha256` (null when off), `algorithm_id` (nonempty string including pinned runtime identity), `settings` (only effective detection settings: threshold, polarity, flatten), `threshold_level` (actual finite gray level or null for independent inputs), and `diagnostics` (array of stable provenance diagnostic entries with message omitted) are required. Store effective Work Area even in full-frame mode. Blocking detection never produces rings.
+- The effective input digest is the canonical SHA-256 of `inputs`. Diagnostic entries include stable `code`, `severity`, `stage`, `review_required` and optional ring or region location. Sort by stage, code, ring ID and region coordinates with absent values first.
+
+Ring fields are `id` (nonnegative integer), `role` (`outer|hole`), `parent` (null for outer, 0 for direct holes), `closed: true`, `points_mm` (≥3 distinct finite pairs, implicit closure). Exactly one outer has ID 0. Winding is CCW outer and CW holes. Rotate to the lexicographically smallest point, sort hole rings by canonical coordinates, then assign sequential IDs. Reject touching or crossing boundaries, disconnected islands, wrong winding, wrong parent, repeats and noncanonical ordering on read. Bounds, area and perimeter are derived.
+
+Valid synthetic example for an offline geometry test:
+
+```json
+{"schema":1,"frame":"plane_mm","inputs":{"kind":"synthetic","image_sha256":null,"calibration_sha256":null,"verification":null,"captured_at":null,"work_area":null,"work_area_sha256":null,"flat_field_sha256":null,"algorithm_id":"fixture-v1","settings":{"threshold":"auto","polarity":"dark_on_light","flatten":false},"threshold_level":null,"diagnostics":[]},"rings":[{"id":0,"role":"outer","parent":null,"closed":true,"points_mm":[[0.0,0.0],[30.0,0.0],[30.0,20.0],[0.0,20.0]]}]}
 ```
 
-Values shown are placeholders for the schema; real numbers come from the M1 spike. The profile is invalid if the image size differs from the capture size, or if the plane verification error exceeds 0.3 mm.
+The example shows the field shape. Canonically serialize it before using it as a golden byte fixture. Provenance is local session evidence, with no external authentication implied.
 
-DXF contract
+### `report.json`
 
-$INSUNITS = 4 (mm), R2010, modelspace only
+Required root fields: `schema`, `operation` (`detect|run|export`), `status` (`success|failed|preview`), `inputs` (rings provenance or null if unavailable), `input_sha256` (effective input digest or null), `rings_sha256` (canonical rings hash or null), `source_settings` and `effective_settings` (settings object or null), `diagnostics` (full diagnostic list), `timings_ms` (map of stage strings to nonnegative floats), `detection` and `geometry` (nullable), `output` (nullable), `measurements` and `thickness_mm` (nullable float). Display paths may be included in the output object.
 
-Layers: OUTER (closed outer boundary), HOLES (closed inner boundaries), optional DEBUG (not written by default)
-
-Entities: LINE, ARC, CIRCLE or closed LWPOLYLINE; no open boundaries
-
-Origin: lower-left of the bounding box unless origin_mode says centroid
-
-Written to a temporary file, audited with ezdxf, reopened, bounds and ring count compared, then renamed
-
-Existing file requires explicit overwrite
+- Detection contains `valid_pixel_count`, `bbox_px` as [x0,y0,x1,y1], and `selected_fraction` in [0,1] of the full image using valid selected centers. Effective threshold, margin and Work Area are in provenance.
+- Geometry contains `ring_count`, `hole_count`, `source_vertices`, `segments`, `entity_counts` by DXF entity name, `max_deviation_mm`, `rms_deviation_mm`, `bounds_mm` as [xmin,ymin,xmax,ymax], and `fallback_ring_ids`. Spatial values are finite.
+- Output contains `units: "mm"`, `audit_ok` boolean, `dxf_sha256` hash or null and optional `path`. Measurement records are defined in [Verification](11-verification.md). Report bytes can vary with timings and paths.

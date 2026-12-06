@@ -1,32 +1,28 @@
-# DATUMTRACE | Decisions
+# Architecture and product decisions
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
+| ID | Accepted decision |
+| --- | --- |
+| D1 | Python 3.11 with OpenCV contrib headless, NumPy, SciPy, scikit-image, Shapely and ezdxf. Pin tested versions after feasibility. |
+| D2 | PySide6 as an optional GUI dependency. |
+| D3 | Backlit opaque silhouette, diffuse LED panel, fixed USB camera. |
+| D4 | Two-shot plane mapping with a ChArUco board. Reference verification binds to a capture session. A fixed marker row may be used when installed. |
+| D5 | ChArUco intrinsics with frozen model selection before independent evaluation, then plane mapping with independent corner hold-out. |
+| D6 | Subpixel iso-contours from masked, smoothed undistorted grayscale. One foreground predicate for labels, clipping and contour extraction. |
+| D7 | LINE, ARC, CIRCLE and closed LWPOLYLINE. Explicit fallback and validation against original measured rings. |
+| D8 | Metric fitting tolerance 0.10 mm by default. CAM uses half that tolerance for rings containing fallback, including final validation of the assembled ring. |
+| D9 | Plane and CAD axes are right-handed with Y up. Origin translation is applied once at DXF assembly. |
+| D10 | R2010 DXF, millimetres and OUTER/HOLES layers. Reopen and validate reconstructed geometry before publication. |
+| D11 | One worker, cooperative cancellation and revision checks before accepting results or publishing files. |
+| D12 | Project folder, immutable generations and an atomic manifest commit. Original image bytes are preserved. |
+| D13 | Independently created public samples and code. |
+| D14 | MIT for project code. Record dependency and asset licenses separately. |
+| D15 | Mandatory manual rectangle or convex quadrilateral in undistorted pixel coordinates, with crop, mask and a default 10 px safety margin. |
+| D16 | **C1.** Keep the current board. Qualify the envelope inside the supported Work Area and observed calibration hull. Defer the 300 mm target. |
+| D17 | **C2.** A reference-only measurement operation runs after intrinsics and plane validation. Only a passing reference verification unlocks production detection. |
+| D18 | **C3.** Verified-at-capture rings export offline. Synthetic and unverified metric inputs require explicit opt-in and a labeled report. |
+| D19 | **C4.** A1 and A2 gate a validated release. An experimental demonstration can report failures. Thickness stress observations outside the predeclared envelope are reported separately. |
+| D20 | One material outer and direct holes in MVP. Block unsupported components and islands. Use expected topology or operator review for ambiguity and potential touching-part merges. |
 
-
-## Revision 1.2 — work area amendment
-
-D15 (accepted feature; proposed implementation defaults): manually selected work area in full undistorted pixel coordinates, rectangle/convex quadrilateral, crop plus mask, default 10 px boundary margin. Alternatives rejected for MVP: full-frame-only detection, automatic panel detection, four-point perspective warp. Rationale: exclude surrounding hardware without changing calibrated geometry. Revisit defaults if physical tests show excessive clipping or insufficient guard band. See `15-work-area.md`.
-
-## Original plan reference
-
-# 2. Key decisions
-
-Every decision below is fixed for the build; the last column says what evidence would reopen it.
-
-| ID | Decision | Choice | Alternatives rejected | Reason | Revisit if |
-| --- | --- | --- | --- | --- | --- |
-| D1 | Language and stack | Python 3.11, OpenCV 4.8+, NumPy, scikit-image, Shapely, ezdxf, pytest | C++ core | Fast to build, matches the portfolio goal, libraries cover every stage | Preview exceeds 1 s on 2 MP |
-| D2 | GUI toolkit | PySide6 | PyQt6 | LGPL licence, same API; an existing PyQt6 contour editor can be ported with small changes | A needed widget exists only in PyQt6 |
-| D3 | Illumination | Backlit silhouette on a diffuse LED panel | Front light, ring light | Highest contrast, no shadows, sharpest edge | Part is translucent or reflective |
-| D4 | Plane scale | Two-shot: ChArUco board on the plane, then remove it and place the part, camera untouched | Board beside the part in one shot | The backlit panel is the plane, so the board cannot sit under the part | Pose drifts between shots, then add one fixed fiducial row beside the part |
-| D5 | Intrinsics | ChArUco, 20-30 views, saved profile, reused until the lens or focus changes | Checkerboard only | ChArUco tolerates partial views and gives subpixel corners | RMS reprojection error above 0.5 px |
-| D6 | Contour source | Subpixel iso-contour from the undistorted grayscale (scikit-image) | Pixel-level cv2.findContours | One pixel is about 0.1-0.2 mm for 100-300 mm parts, too coarse for the budget | Subpixel gains under 0.03 mm in the A/B test |
-| D7 | Geometry output | Lines, arcs and circles with polyline fallback | Polyline only; splines | Clean CAD entities are the differentiator; fallback keeps correctness | Fit residual exceeds tolerance |
-| D8 | Tolerance policy | One user tolerance in mm, default 0.10, applied to simplify and fit | Pixel-based tolerance | Metric units match CAD intent | None |
-| D9 | Coordinate frame | Right-handed XY, Y up, origin at lower-left of the part bounding box, flip applied once | Image frame in the DXF | Avoids mirrored output, the most common bug in this task | None |
-| D10 | DXF version | R2010, $INSUNITS = 4, layers OUTER and HOLES | R12, R2018 | Opens in every common CAD tool | A target CAD rejects it |
-| D11 | Concurrency | One worker thread plus a job queue with cancellation, results returned as immutable objects | Multiprocessing | Heavy steps are NumPy/OpenCV calls that release the GIL; simpler | Preview exceeds 1 s |
-| D12 | Persistence | Project folder: manifest.json, source image, calibration.json, geometry.json, settings.json, schema version | SQLite | Human-readable, diffable, portfolio-friendly | Projects exceed 100 files |
-| D13 | Independence | No employer code, images or calibration procedures; only public algorithms | Reuse of internal tools | Confidentiality and a clean portfolio | None |
-| D14 | Licence | MIT | GPL | Maximum visibility | A dependency requires otherwise |
+D16–D18 record owner-confirmed decisions. The remaining review resolutions were made under the owner's delegation for revision 1.3. Reopen a decision through an ADR and update the traceability table in [Verification](11-verification.md). The owner signs off on the measured envelope, G1, G2, and any later change to release scope or accuracy claims.

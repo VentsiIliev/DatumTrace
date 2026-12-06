@@ -1,68 +1,25 @@
-# DATUMTRACE | Calibration
+# Capture, calibration and session verification
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
-## Implementation requirements (proposed)
-Add camera diagnostics before M1: enumerate Linux V4L2 devices, read supported controls/resolutions, show live grayscale histogram, save original lossless capture, report sharpness (variance of Laplacian, descriptive only), and empty-panel uniformity (p95−p5 divided by median intensity over measurement ROI). Zero median fails. Store actual negotiated resolution and actual read-back controls; unsupported controls are explicitly unknown, never reported locked. Use five independent hold-out views in addition to 25 training views; split before fitting; exclude bad training views only and report exclusions. Hold-out poses estimated with fixed K/dist and independent pose fitting; hold-out RMS ≤0.7 px. Deterministic plane holdout chosen from sorted corner ids with fixed seed, ensure spatial spread; fit only training points, RANSAC in mm, record inliers and errors. Reject degenerate H, insufficient coverage or nonfinite outputs. Board origin lower-left with Y up; explicitly convert OpenCV board coordinates once. Board printed surface must coincide with the measurement plane or offset be characterized; board backing thickness is not negligible. Verification uses a known independently measured flat reference with unambiguous endpoints; proposed first fixture is a rectangular plate and its specified long-side dimension (not arbitrary bounding box under rotation). Record session ID and reference feature. If verification fails or rig/controls change, mark stale; new session requires verification. No universal focus or thickness threshold without measured evidence.
+## Rig and diagnostics
 
-## Revision 1.2 — work area amendment
+Use a rigid mount, a diffuse backlight warmed up for five minutes and fixed, read-back camera settings. Inventory Linux V4L2 devices, negotiated resolution, and available control ranges. An unsupported readback is unknown. An operator must confirm fixed operation for essential controls whose values cannot be read. If essential controls cannot be fixed in practice, the rig cannot qualify. Record original lossless camera captures, histograms and descriptive Laplacian variance. Measure empty-panel uniformity as (p95−p5)/median over valid selected pixels. Zero median fails. Aim for uniformity ≤ 10%, background 230–250 and silhouette < 30 on the descriptive histogram. Use the same imaging configuration for a flat field. Raw Work Area drafts and diagnostics use pixel units. Measure and log camera height, board offset, part thickness and tested footprint. Keep camera, panel and optics fixed between exposures.
 
-Intrinsic and plane calibration remain full-frame. Work area cannot set scale, alter K/H or enlarge calibrated hull. During diagnostics raw-frame drafts are uncalibrated; reselect/confirm on undistorted view. Changes in resolution, focus, camera, pose or undistortion signature make stored ROI stale; H-only updates revalidate plane bounds. Measure empty-panel uniformity inside valid work area, label raw draft statistics. See `15-work-area.md`.
+## Intrinsics
 
-## Original plan reference
+Collect 25 accepted training views plus five independent hold-out views across position, tilt, and distance. Require ≥12 matched corners per view. Make the split before fitting. Coverage means the retained training corners collectively touch all cells of a fixed 3 × 3 full-image grid. If training views exceed 1.0 px per-view RMS, record and remove them, then collect replacements until 25 acceptable views remain. MVP uses k1,k2,p1,p2, with k3 fixed to zero. A later model change needs a separate model-selection dataset or training-only validation and an ADR. Fit each hold-out pose using fixed intrinsics and distortion. Accept training RMS ≤ 0.50 px and aggregate hold-out RMS ≤ 0.70 px. All five hold-out views must yield a valid pose with sufficient corners. Store the split, exclusions and evidence.
 
-# 5. Capture and calibration
+## Plane mapping
 
-The measurement is only as good as the setup, so the setup is specified like a fixture: fixed geometry, locked camera settings, and a verification step that must pass before any export.
+The reference plane is the supported panel plane. The board's printed face must coincide with the measurement plane or the physical offset must be measured and the setup corrected and reverified before it qualifies. Record offset and measurement method. Undistort one plane-board capture with unchanged K and use measured pitch per axis. The board frame origin is the physical lower-left corner and Y is up. Require ≥30 matched identities distributed across all four board quadrants. For the hold-out, select 20% rounded up, by a stable hash rank of corner IDs with one from each quadrant first. Require at least one held-out corner in each quadrant. Fit image-to-mm H only from training. RANSAC inlier residual threshold is 0.25 mm with a fixed seed. Require ≥24 training inliers and ≥80% of training points, with at least one inlier in each board quadrant. Hold-out RMS ≤ 0.10 mm and maximum ≤ 0.25 mm.
 
-Physical setup
+Use the convex hull of accepted training inliers in board millimetres. Hold-out points support validation evidence. Exclude outliers and extrapolation from coverage. Require nonzero hull area and valid invertible H. Canonicalize H by dividing by its largest absolute coefficient, taking the first maximum in row-major order and choosing its sign positive. At projection use `abs(w) > 1e-12 * sum(abs(H[2,j] * p[j]))` for homogeneous p. Reject zero denominator scale, nonfinite results and opposite denominator signs across an edge or within the inverse-mapped support. This check is invariant to scalar multiplication of H. Operator records coverage and confirms the claimed test positions fit within the validated region.
 
-| Item | Specification | Check |
-| --- | --- | --- |
-| Camera mount | Rigid, camera optical axis perpendicular to the panel within about 1 degree; no cables loading the mount | Board corner spacing equal across the field within 0.5% |
-| Field of view | Longest part dimension fills about 80% of the image width; for a 300 mm part the field is about 360 mm | Pixel size = field width / image width, logged in the profile |
-| Backlight | Diffuse LED panel larger than the field of view, uniform within 10% across the field, warmed up 5 minutes | Histogram of an empty panel has one narrow peak |
-| Plane | The panel surface; board and part both rest on it, same plane | Board lies flat under a straight edge |
-| Camera settings | Manual focus, manual exposure, fixed gain and white balance, fixed resolution | Settings stored in the profile; profile invalid if they change |
-| Exposure | Background at 230-250 gray level, part silhouette under 30 | Live histogram in the capture dialog |
-| Reference artifacts | ChArUco board (12 x 9 squares, 20 mm, DICT_5X5_100) on a rigid flat backing; one independently measured reference length (gauge block or calibrated plate) | Board square size verified with calipers |
+## Reference-only verification
 
-Step 1: intrinsic calibration (once per lens, focus and resolution)
+M1b provides this operation before production detection exists. It takes accepted intrinsics, plane mapping, a session, a reference capture and a declared rectangular reference. Reuse full-size undistortion, silhouette extraction and the metric transform through a restricted reference path. Reference figures must lie in the calibrated hull and valid image support, clear of the image safety band. Use explicit full-frame settings for verification, with a clear panel and a single reference. No calibration bypass is exposed on production detection or export.
 
-Capture 25 views of the board at varied tilt (up to 30 degrees), distance and position, covering all four image corners.
+Measure the mean of the lengths of the two opposite long edges using the four corners of the silhouette, selected in plane coordinates. Use edge line fits and adjacent line intersections, with unambiguous opposite long edges, rejecting damaged, ambiguous or clipped outlines. The measurement is invariant to in-plane rotation. See [Verification](11-verification.md) for the fixture and comparable features. Absolute error ≤ 0.30 mm passes. Store evidence defined in [Contracts](04-contracts.md). G1 requires all intrinsic, plane and reference thresholds, plus owner-reviewed physical evidence.
 
-Detect ChArUco corners with cv2.aruco.CharucoDetector; require at least 12 corners per view.
-
-Run camera calibration with a rational-free model first (K, k1, k2, p1, p2); add k3 only if the hold-out error improves.
-
-Remove views with a per-view error above 1.0 px and recalibrate.
-
-Accept when overall RMS reprojection error is at most 0.5 px, corner coverage touches all image regions, and a hold-out set of 5 views stays within 0.7 px.
-
-Save K, distortion, RMS, view count and image size to calibration.json.
-
-Step 2: plane mapping (every time the camera pose changes)
-
-Place the board flat on the panel, capture one image, undistort it.
-
-Detect corners and fit a homography from image points to board millimetres with RANSAC; require at least 30 corners.
-
-Hold out 20% of the corners from the fit and report their residual in mm.
-
-Accept when the hold-out residual is at most 0.1 mm RMS and 0.25 mm max.
-
-Save H, board specification and residuals to the profile.
-
-Step 3: independent verification (every session)
-
-Place the reference length on the plane, capture, measure it with the normal pipeline.
-
-Accept when the error is at most 0.3 mm; otherwise the app marks the profile stale and blocks export.
-
-Step 4: part capture
-
-Remove the board without touching the camera or panel; place the part flat, away from the field edge by at least 10 mm.
-
-Capture; the app compares the empty-panel histogram and flags a changed exposure or a moved camera (board marker drift beyond 0.2 px when a fixed marker row is present).
-
-Pixel size and the accuracy floor. Pixel size is field width divided by image width: a 330 mm field on a 2592 px sensor gives about 0.13 mm per pixel, and a 150 mm field gives about 0.06 mm per pixel. Subpixel contours reduce edge localisation noise well below one pixel, but the accuracy claim for each part size is set only by the measured results of section 10.
+Start a new session on camera reopen for acquisition, declared rig disturbance, camera/resolution/focus/optics change or essential control change. A mount or panel move changes the pose ID and requires plane mapping again. Refit of H with the same pose ID requires reference verification again and revalidates the existing Work Area against the new hull. A changed K/dist or undistortion convention stales the Work Area. A failed check ends the verified state and requires investigation and re-verification. When installed, a fixed marker row drift > 0.2 px triggers invalidation. A changed histogram prompts review and is not proof of motion. At start and end of physical qualification runs verify the reference. A failed end check invalidates the run as qualification evidence. See [Work Area](15-work-area.md) for file import and pose rules.

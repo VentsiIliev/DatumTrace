@@ -1,58 +1,54 @@
-# DATUMTRACE | Cli
+# CLI, settings and storage
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
-## CLI and storage amendments (proposed)
-Exit 0 means successful requested operation (not only DXF); 2 input/argument errors; 3 invalid/stale calibration; 4 geometry/quality failure; 5 export/audit/I/O failure. argparse or equivalent, stderr diagnostics, no GUI imports for headless commands. Add `diagnostics` command (device, output directory) in M0/M1; `--target cad|cam`, `--polyline-mode bulge|entities`, `--regularize 0|1` on export/run; spline options reserved for extension. CLI flags override supplied settings file, then defaults; reject invalid ranges, threshold outside 0–255, nonpositive tolerance, negative area, ROI outside bounds. `--overwrite` required for existing DXF; write temp in destination directory, audit/reopen/check chain and bounds, publish atomically; preserve existing file on failure. Project manifest references relative paths only; reject traversal; write JSON atomically; preserve original imported bytes (source filename/extension recorded); project folder is canonical, .dtrace packaging deferred. `report.json` includes diagnostic codes/severity, provenance, source/effective settings, hashes, stage timing, ring/primitive counts, maximum and RMS deviation, bounds, audit, thickness when known. Do not claim deterministic report bytes if path/timing differs.
+## Commands
 
-## Revision 1.2 — work area amendment
-
-Canonical `work_area.json` referenced by manifest/settings.work_area_path. `detect` and `run` accept mutually exclusive `--work-area FILE`, `--roi X Y W H`, `--full-frame`, plus `--roi-margin PX`. Explicit CLI overrides stored selection; stage 3 does not accept these flags. Persist provenance and hash; exit codes 2/3/4 as defined in `15-work-area.md`. New writers omit legacy roi.
-
-## Original plan reference
-
-# 9. CLI and configuration
-
-The CLI is the first interface built and the one the tests use; the GUI calls the same app-layer functions.
-
-| Command | Purpose | Key options |
-| --- | --- | --- |
-| datumtrace calibrate intrinsics | Compute K and distortion from a folder of board images | --images DIR, --board board.json, -o calibration.json |
-| datumtrace calibrate plane | Add the plane homography from one board image | --image FILE, --profile calibration.json |
-| datumtrace verify | Measure an independent reference length and store the residual | --image FILE, --length MM, --profile calibration.json |
-| datumtrace run | Stages 2 and 3 chained: image to DXF | IMAGE, --profile, -o part.dxf, --tolerance 0.10, --threshold auto or N, --polarity dark or light, --min-area 5, --fit or --no-fit, --origin lower-left or centroid, --overlay PNG, --report JSON, --overwrite |
-| datumtrace detect | Stage 2: image to rings.json and overlay | IMAGE, --profile, --threshold auto or N, --polarity dark or light, --min-area 5, --roi, --overlay PNG, -o rings.json |
-| datumtrace export | Stage 3: rings.json to DXF | RINGS, -o part.dxf, --tolerance 0.10, --fit or --no-fit, --origin lower-left or centroid, --report JSON, --overwrite |
-| datumtrace accuracy | Compare repeated runs with caliper values | --runs DIR, --reference reference_measurements.csv, -o results.md |
-| datumtrace gui | Open the desktop app | --project DIR |
-
-Exit codes
-
-| Code | Meaning |
+| Command | Contract |
 | --- | --- |
-| 0 | Success, DXF written and audited |
-| 2 | Invalid arguments or missing file |
-| 3 | Calibration invalid or stale |
-| 4 | Geometry failed validation (details in the report) |
-| 5 | Export or audit failed |
+| `datumtrace --version` | Print installed package version. |
+| `datumtrace diagnostics --device DEVICE --out DIR` | Inventory controls, negotiate resolution and optionally save a source capture and statistics. Report unknown controls. |
+| `datumtrace calibrate intrinsics --images DIR --holdout DIR --board FILE -o PROFILE` | Fit and report training and hold-out views. Deduplicate inputs by bytes across the two sets. |
+| `datumtrace calibrate plane --image FILE --profile PROFILE --pose-id ID` | Add or replace the plane stage atomically. Invalidate previous verification. |
+| `datumtrace verify --image FILE --reference REF --profile PROFILE --session-id ID` | Verify the declared reference feature. Write the evidence atomically for either pass or quality failure. |
+| `datumtrace detect IMAGE --profile PROFILE -o RINGS` | Write canonical rings on success and optionally `--overlay PNG` and `--report JSON`. |
+| `datumtrace run IMAGE --profile PROFILE -o DXF` | Chain detection and export. Requires topology review. Optional overlay and report. |
+| `datumtrace export RINGS -o DXF` | Reconstruct independently. Requires topology review. Accepts no image, calibration or ROI flags. |
+| `datumtrace accuracy --runs DIR --reference CSV --protocol FILE -o RESULTS` | Join explicitly identified observations, report missing, duplicate and failed runs, and compute the gate result. |
+| `datumtrace gui --project DIR` | Open or create a project folder. Load Qt only for this command. |
 
-settings.json (schema version 1)
+For a file capture without a project record, detect/run require `--capture-session ID --captured-at UTC --confirm-setup`. The user attests that the file belongs to the verified session and matches the supplied profile and imaging setup. The capture time cannot predate verification or be in the future. If any attestation or evidence fails, no production rings are produced. Trusted project capture records provide the same inputs without those flags. This attestation confirms setup for a saved Work Area. A mismatched signature or pose still requires a new selection, explicit ROI shorthand or explicit full frame.
 
-```
-{
-  "schema": 1,
-  "threshold": "auto",
-  "polarity": "dark_on_light",
-  "roi": null,
-  "min_area_mm2": 5.0,
-  "tolerance_mm": 0.10,
-  "fit_enabled": true,
-  "corner_angle_deg": 25.0,
-  "origin_mode": "lower_left",
-  "flatten": false
-}
-```
+Use `--reviewed` on run/export to attest that the operator inspected the exact input and intended output with the specified settings. Record the canonical rings hash, effective export settings and optional expected hole count in the acknowledgement digest. `--expected-holes N` is optional, nonnegative, and an actual count mismatch always blocks export. Qualification supplies the expected inventory. For headless inspection, run/export support `--preview-only` with `--report JSON` or `--review-overlay PNG`, or both. The review overlay draws measured and candidate geometry together in the plane frame. Preview requires no acknowledgement, writes no DXF, and reports applicable topology and provenance blocks. Without acknowledgement or preview mode, export fails with REVIEW_REQUIRED. GUI acknowledgement binds to the same snapshot. For synthetic or unverified standalone metric rings, additionally require `--allow-unverified --report FILE`. A malformed verified record is an input error and cannot be bypassed with the flag. Capture-time verification evidence in an archived rings file remains usable after the live rig is invalidated.
 
-Run report (report.json). Contains input hash, profile hash, settings, stage timings, ring counts, vertex count before and after fitting, entity counts, max and RMS deviation, warnings, the DXF path and the audit result. The same input, profile and settings give an identical report apart from timings, which makes results reproducible and diffable.
+Set `--settings FILE` on detect/run/export. Explicit flags override applicable settings, then defaults. Recognize `--threshold auto|0..255`, `--polarity dark|light`, `--flat-field FILE`, `--fit|--no-fit`, `--tolerance MM`, `--origin lower-left|centroid`, `--target cad|cam`, `--polyline-mode bulge|entities`, `--regularize 0|1`, `--splines off`, and `--overwrite`. ROI flags and precedence are in [Work Area](15-work-area.md). Offer fit options only on run/export and image options only on detect/run. The relative Work Area and flat-field paths in a CLI settings file resolve against that file's directory. Project paths resolve from the project root.
 
-Project folder (GUI). manifest.json (schema, created, last opened), source.png, calibration.json, settings.json, geometry.json, exports/ (DXF files with timestamps). Editing an earlier setting marks all later stages stale, and a stale preview is shown with a visible badge until recomputed.
+| `settings.json` field | Default and constraint |
+| --- | --- |
+| `threshold`, `polarity` | `"auto"` or integer 0–255, `"dark_on_light"` or `"light_on_dark"` |
+| `work_area_path`, `flat_field_path` | null or relative paths to the selection and flat-field record |
+| `flatten` | false, must have a compatible flat-field record when true |
+| `fit_enabled`, `tolerance_mm`, `corner_angle_deg` | true, 0.10 (>0 finite), 25.0 (>0 and <180 finite) |
+| `origin_mode`, `target`, `polyline_mode` | `"lower_left"` (`"centroid"` also allowed), `"cad"` or `"cam"`, `"bulge"` or `"entities"` |
+| `regularize`, `splines` | 1 (0 or 1), `"off"` |
+| `expected_holes` | null or a nonnegative integer for review/export |
+
+The flat-field record is schema 1 with `image_path`, `image_sha256`, `imaging_signature`, `pose_id`, `session_id` and `image_size`. Resolve its image path relative to the project root or standalone record directory. `--flat-field` selects the record and enables correction. Verify the source hash and require capture-session, pose and imaging compatibility. Only the consumed detection settings and effective Work Area/hash enter rings provenance. `min_area_mm2` and pixel-perimeter removal are outside the 1.3 schema.
+
+## Exit codes and diagnostics
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Requested operation completed. |
+| 2 | Invalid argument, input file, schema, mismatched artifact digests or invalid work-area geometry. |
+| 3 | Missing, incompatible or stale calibration/session or saved Work Area. |
+| 4 | Quality, geometry or review failure, including a failed reference check, expected topology mismatch and all blocking clipping diagnostics. |
+| 5 | Destination I/O, overwrite, audit or publication failure. |
+
+Evaluate input syntax/schema before setup, setup before processing quality, and quality/review before destination publication. Report the first failing phase with typed diagnostics to stderr. On a quality failure a requested diagnostic overlay/report may be written but production rings and a new DXF may not be published. Warnings are descriptive unless specified as review-required. `FIT_FALLBACK` is an explicit warning. Stale and blocking quality diagnostics cannot be acknowledged away.
+
+## Persistence and commit points
+
+Projects are canonical folders. Preserve original bytes in an immutable asset. Stage changed JSON and assets in a new revision generation, flush them before atomically replacing root `manifest.json`, and flush the parent directory after the commit. The old manifest and its assets remain readable until the switch. References are root-relative, cannot traverse outside the root, and cannot escape through symbolic links. Resolve and verify paths before use. Serialize project writes under the project commit lock and check the expected revision at publication. On interrupted save, reopen the last committed manifest. A settings path and manifest Work Area path disagreeing is an input error. Project packaging as one file is deferred.
+
+For CLI DXF export, prepare the audited DXF and, if requested, stage and flush its report with the prospective DXF hash before publishing. Without overwrite use an atomic no-replace publication on the same filesystem. A concurrent writer cannot be overwritten. With explicit overwrite use atomic replacement. Audit, validation, staging and stale revision failures preserve the previous DXF. For verified capture, once the DXF is published, publish its report separately. If report publication fails afterward, exit 5 and report `DXF_PUBLISHED_REPORT_FAILED` with the actual DXF path/hash on stderr. Do not remove the committed DXF or present an older report as current. For synthetic or unverified input, publish the mandatory provenance report first. Report publication failure leaves the DXF untouched. If DXF publication then fails, exit 5, identify the staged report and classify it as unpaired until its prospective hash matches an actual exported file. A failed operation may write requested diagnostics to a report path under the same overwrite rules. Verify report hash pairing on read. Signal cancellation before the commit leaves destinations untouched.

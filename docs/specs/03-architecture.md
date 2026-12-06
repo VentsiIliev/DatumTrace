@@ -1,24 +1,21 @@
-# DATUMTRACE | Architecture
+# Architecture
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
-## Implementation rules (proposed)
-Use src layout, Python 3.11, setuptools, opencv-contrib-python-headless (only one OpenCV distribution), NumPy, SciPy, scikit-image, Shapely, ezdxf; GUI extra PySide6; dev extra pytest, pytest-qt, Ruff, mypy. Pin tested versions after feasibility. `app` owns orchestration and public facade; UI and CLI call it. Shared immutable contracts live in `geometry/model.py` initially; move only through ADR. Array inputs are copied and write-protected at boundaries; frozen dataclass alone is insufficient. No camera access or Qt imports at module import time. Domain functions accept explicit settings and return results or typed diagnostics; no global mutable settings. No domain module calls UI. CI must run without camera, display or private assets.
+Use a `src` layout and setuptools. The CLI calls the plain-Python `app` facade. The desktop entry point loads the optional GUI, whose business operations and shared types come exclusively from that facade. Domain modules and the facade import no Qt. Camera access and GUI imports occur only when an operation explicitly needs them.
 
-## Revision 1.2 — work area amendment
+| Module | Responsibility |
+| --- | --- |
+| `capture` | V4L2 diagnostics, camera and file sources, immutable grayscale frames and byte provenance |
+| `calibration` | Intrinsics, plane mapping, quality and reference feature measurement |
+| `vision` | Undistortion, Work Area rasterization, preprocessing, contours and pixel diagnostics |
+| `geometry` | Shared immutable types, metric transform, rings, fitting and validation |
+| `export` | DXF encoding, audit, independent re-read and staged publication |
+| `project` | Versioned schemas, project assets, manifest and atomic persistence |
+| `report` | Full-size overlays, measurement reports and accuracy comparison |
+| `app` | Orchestration, state and revision rules, review, worker queue and public API |
+| `ui` | Qt widgets, viewport mapping and signal adapter |
 
-Add `vision/roi.py` and `ui/work_area_editor.py`; immutable `WorkArea` in `geometry/model.py`; `app` owns commit, compatibility and invalidation; `project` owns atomic persistence. No Qt in ROI core. Full-frame calibration independent of selection. See `15-work-area.md` for responsibilities.
+Copy arrays at public ownership boundaries and expose read-only buffers with no shared writable backing. Pass settings, session and Work Area explicitly. No global mutable settings. UI widgets are touched only on the UI thread. Use one worker and marshal immutable results back through the UI adapter. Pure or fixture-based tests run without a camera, display or private assets.
 
-## Original plan reference
-
-# 3. Architecture
-
-architecture - 4 layers, 6 domain modules
-
-The UI and the CLI are two front ends over one application layer, which calls independent domain modules. The geometry core is the project's centre: it holds the metric transform, simplification, fitting and validation, and it is tested without a camera, a window or a CAD program.
-
-Qt appears only in the UI layer; domain modules never import it
-
-One worker thread runs jobs; a job returns an immutable result object that the UI thread renders
-
-Calibration, vision and export call OpenCV, scikit-image and ezdxf through small functions, so each can be replaced or mocked in tests
+Runtime dependencies are OpenCV contrib headless (only one OpenCV distribution), NumPy, SciPy, scikit-image, Shapely and ezdxf. The GUI extra adds PySide6. Development tools include pytest, pytest-qt, Ruff, mypy and build.

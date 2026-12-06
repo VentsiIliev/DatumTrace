@@ -1,34 +1,18 @@
-# DATUMTRACE | Error Budget
+# Error budget
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
+These are planning estimates for a nominal 0.13 mm pixel. Replace estimates in the results report with measured evidence where possible. Record effective local scale across the measured region because a projective rig does not have one exact pixel-to-mm scale.
 
+| Source | Planning estimate and check |
+| --- | --- |
+| Edge localization | 0.03 mm. Compare pixel and subpixel pipelines on the same captures. |
+| Threshold bias | 0.08 mm. Report outer and hole signed bias separately, across illumination and position. |
+| Lens residual | 0.04 mm. Evaluate independent views and spatial residuals. |
+| Homography | 0.05 mm. Evaluate plane hold-out and independent reference checks. |
+| Board scale | 0.10 mm. Measure pitch on both axes across several squares. |
+| Thickness and board offset | Setup-dependent. Measure each specimen and reference surface offset. Keep the 6 mm stress data separately if outside the predeclared envelope. |
+| Pose drift | 0.03 mm. Compare start/end verification and marker readings where available. |
+| Reference instrument | 0.03 mm estimate. Record instrument resolution, condition and reading spread. |
 
-## Original plan reference
-
-# 7. Error budget
-
-The 0.5 mm target is plausible for 100-300 mm parts only if the largest terms below are controlled; the figures are design estimates for a 0.13 mm pixel and are replaced by measurements in milestone M5.
-
-| Source | Estimate (1 sigma, mm) | Cause | Mitigation |
-| --- | --- | --- | --- |
-| Edge localisation | 0.03 | Subpixel contour noise, about 0.2 px | Smoothing sigma 1 px; compare with pixel-level baseline |
-| Threshold bias | 0.08 | Iso-level shifts the silhouette; outer edges grow and holes shrink by the same amount | Report outer and hole bias separately; optional edge-offset correction measured on a reference part |
-| Lens distortion residual | 0.04 | Model error, about 0.3 px at the image edge | RMS at most 0.5 px, hold-out views, keep parts inside the validated region |
-| Homography fit | 0.05 | Corner detection noise and board flatness | At least 30 corners, hold-out residual check |
-| Board scale | 0.10 | Printed or printed-3D square size error; 0.03% over 300 mm is 0.1 mm | Measure ten squares with calipers, store the corrected square size |
-| Part thickness parallax | 0 to 0.75 | Silhouette edge is above the plane | Thin parts, centred placement, longer working distance; see formula below |
-| Camera pose drift between shots | 0.03 | Mount creep, vibration | Rigid mount, drift check on a fixed marker |
-| Reference instrument | 0.03 | Caliper resolution and reading | Same operator, 3 readings per dimension |
-
-Parallax for a part of thickness t whose edge is at lateral distance r from the optical axis, seen from camera height h above the plane:
-
-```
-\delta \approx t \cdot \frac{r}{h}
-```
-
-Example: t = 3 mm, r = 150 mm, h = 600 mm gives 0.75 mm at the field edge, which is why the plan limits part thickness and records it in every result. The same part centred at r = 50 mm gives 0.25 mm.
-
-Combined estimate. The independent terms add in quadrature. Without parallax, the sum of edge localisation, threshold bias, lens, homography, board scale and drift is about 0.15 mm (1 sigma), so about 0.3 mm at 2 sigma, inside the 0.5 mm target. Parallax is the term that can break the target, so it is controlled by the capture rules and tested on parts of 1, 3 and 6 mm thickness in M5.
-
-Rule for reporting. Results state mean error, maximum error and repeatability for each part and thickness, and separate reference-instrument uncertainty, repeatability and systematic bias.
+First-order lateral parallax for edge height `t`, lateral position `r` and camera height `h` is approximately `t*r/h`. A 3 mm height at 150 mm from the optical axis with a 600 mm camera height gives 0.75 mm of estimated point displacement. Width and diameter error depend on displacement at both edges. Estimates are neither acceptance evidence nor allowances for shifting the reported measurements. Separate systematic bias, repeatability and reference uncertainty. Combine independent random contributions in quadrature only when independence is supported. Preserve measured rings and evaluate reconstruction deviation separately.

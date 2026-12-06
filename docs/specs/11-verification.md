@@ -1,51 +1,71 @@
-# DATUMTRACE | Verification
+# Verification and traceability
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
-## Agent verification additions (proposed)
-Tests T1–T18 retain identifiers; T13/T14 deferred as above. Add T19 invalid schema/nonfinite arrays, T20 border clipping/open contour, T21 stale asynchronous result discarded, T22 failed audit preserves destination, T23 duplicate/unknown parent and wrong winding, T24 source hashes and deterministic ordering, T25 camera unavailable/unsupported controls, T26 partial calibration rejected, T27 fit fallback cannot bypass topology, T28 clockwise arc/bulge round trip. Synthetic fixtures use seeded noise and explicit metric ground truth; distinguish exact polygon tests from raster accuracy. T4 0.02 px target is provisional and must specify anti-aliasing and threshold; report failure, never tune test to pass. Physical protocol retains 90 captures, three caliper readings per feature, separate biases; P2 1.5 mm not 1 mm as stated in error budget. Record actual thickness and board plane offset. CI skips hardware only with explicit markers; run unit/roundtrip/offscreen GUI tests, lint and package build; performance logged on named machine, not unstable hosted-runner hard gate. FreeCAD import manual until automated independently. A1–A8 must each map to tests/evidence and status; no measurement claims from synthetic tests.
+## Physical qualification
 
-## Revision 1.2 — work area amendment
+Predeclare the fixture plan before evaluation. Record the rig, validated region, envelope and placements. Use P1, a 3 mm acrylic rounded rectangle with three round holes (nominal diameters 6, 10 and 20 mm) and an 8 × 30 mm slot; P2, a 1.5 mm irregular sheet-metal outline; and P3, a 6 mm plate for stress testing. Record actual thickness and dimensions. Use independently manufactured parts and instrument values. Predeclare feature applicability and expected topology including slots. At least two of these fixtures must qualify inside the requested envelope. If the rig cannot support both, redesign the qualifying fixtures and secure owner review before testing. Capture 10 repeats at center, left and right for each part, with small rotations, 90 captures total. Test the boundary of the claimed footprint and the claimed thickness limit explicitly. Record induced changes if an extra fixture is needed. Verify the reference at both ends of each session. Failure at the end invalidates qualification evidence for the session.
 
-Add A9 and T29–T38 from `15-work-area.md`. Cover outside-pixel isolation, offset correctness, quad geometry, boundary clipping, persistence, GUI revisions, CLI parity, calibration compatibility, polarity/flat-field, and performance measurement. Run synthetic tests in CI; hardware checks remain separate. No claimed test passes until implemented.
+Reference CSV header is `part_id,feature_id,kind,reading,mm,instrument_id`. Record three independent readings per feature with reading indices 1–3, then use their mean and report spread. Unique key is (part_id, feature_id, reading). Kinds are `outer_width|outer_height|hole_diameter|hole_center_distance|slot_length|reference_long_side`. Each object in the schema-1 protocol file's `parts` array has `part_id`, `eligible_a1`, `thickness_mm`, `expected_holes`, and `features` (array of `{feature_id,kind,landmark_ids}`). Root also includes `protocol_id`, `setup_id`, `positions` (array of `{position_id,x_mm,y_mm}`), `repeats_per_position: 10`, and `frames` (array of `{part_id,position_id,repeat,session_id,image_sha256}`). Root `sessions` is an array of `{session_id,start_verification,end_verification}` with both records in the verification format from [Contracts](04-contracts.md). All eligible capture timestamps must fall inside the verified bracket. Digests and IDs must match reports. Do not pool sessions with failed start/end verification.
 
-## Original plan reference
+Landmarks are bound to each ring or feature during fixture setup using a registered part-frame template and recorded IDs. Initialize registration from three labeled noncollinear fixture landmarks. Record per-run correspondence independently of ring index. Reject ambiguous or swapped feature identities. Define an oriented part frame for outer width/height, with extents along the declared datum directions. For the reference rectangle use the average of both fitted long sides from adjacent-line intersections. For hole diameter use a geometric circle fit to all original ring samples and report residual. Use those centers for hole spacing. For slot length take end-to-end extent along the predeclared long axis. Repeat the same measurement definitions on the re-read DXF for Stage 3 comparisons. The accuracy tool joins records and reports observations. The qualification harness supplies explicit landmark correspondences and invokes the same measurement functions on measured and reconstructed geometry.
 
-# 10. Verification plan
+Report measurement records are objects with `part_id`, `feature_id`, `kind`, `position_id`, `repeat` (positive integer), `session_id`, `geometry_source` (`measured_rings|reopened_dxf`), `status` (`measured|blocked|unavailable`) and `value_mm` (finite positive float or null). Include the image hash in the parent report provenance. An ordinary run without a declared measurement plan emits an empty measurement array. Unique observation key is (part, position, repeat, session, feature, geometry source). Duplicate keys, wrong feature kinds, missing rows, blocked eligible runs and hash or session mismatches cannot be dropped from the gate. Report signed error, MAE, maximum absolute error and per-position sample standard deviation over the repeats. Unavailable features, failures and out-of-envelope results stay visible. A1 uses only predeclared eligible Stage 2 observations. Compare pixel/subpixel, fit on/off and field-position effects without changing acceptance thresholds.
 
-The plan separates correctness tests, which run on synthetic data in CI, from accuracy tests, which run on physical parts and produce the numbers published in the README.
+## Acceptance matrix
 
-Automated tests (pytest, run in CI)
+| Requirement | Required evidence |
+| --- | --- |
+| G1 | T1, T2, T26, T41–T43 and physical intrinsics, plane and reference records signed off by owner |
+| G2, A1 | Physical protocol, T47 join and failures, measured A1 thresholds from [Scope](01-scope.md) |
+| G2, A2 | T3, T7, T23, T44 and topology inventory review of each eligible capture |
+| A3 | T8, T15, T16, T22, T28, T46 and T48 |
+| A4 | T18 with frozen P1/P2 input hashes and counts |
+| A5 | T11, T12 and T38 on named developer machine |
+| A6 | T9, T19, T24 and T35 |
+| A7 | T5–T8, T15, T27, T28, T45–T46 |
+| A8 | T5, T6, T17 and designated reconstruction fixtures |
+| ROI-001–ROI-006 | T31, T33–T35 and manual selection demo |
+| ROI-007–ROI-010 | T20, T29–T32, T37, T39–T40 |
+| ROI-011–ROI-015, A9 | T29–T37, T39–T40 and selection/clipping screenshots, per [Work Area](15-work-area.md) |
 
-| ID | Test | Method | Pass condition |
-| --- | --- | --- | --- |
-| T1 | Homography round trip | Synthetic board image with known H | Corner error under 0.01 mm |
-| T2 | Axis convention | Asymmetric L-shaped synthetic part | Output is not mirrored, Y up, origin lower-left |
-| T3 | Topology | Rectangle, circle, nested rings with 1-3 holes | Ring count and roles correct, bounds exact within 0.01 mm |
-| T4 | Subpixel contour | Anti-aliased circle of known radius | Radius error under 0.02 px |
-| T5 | Fit | Synthetic lines, arcs, circles with 0.03 mm noise | Correct primitive kinds, residual at most the tolerance |
-| T6 | Fallback | Free-form spline outline | Polyline fallback used, flagged, deviation within tolerance |
-| T7 | Validation rules | Self-intersecting and open rings | Export refused with a diagnostic |
-| T8 | DXF round trip | Write, audit, reopen with ezdxf | Units 4, layers present, bounds and ring count equal |
-| T9 | Determinism | Same input twice | Identical geometry.json |
-| T10 | Stale calibration | Wrong image size, edited settings | Export blocked, exit code 3 |
-| T11 | UI smoke | pytest-qt, offscreen | Main window, wizard and export dialog open, a job runs and finishes without blocking |
-| T12 | Performance guard | 2 MP synthetic image | Pipeline median under 1.0 s, logged |
+## Test inventory
 
-Physical accuracy protocol
+| ID | Test and oracle |
+| --- | --- |
+| T1–T3 | Known H fit (corner error <0.01 mm); asymmetric L with correct Y and origin; exact topology and bounds on ring fixtures with expected holes. |
+| T4 | Subpixel circular fixture. Freeze supersampling, pixel phase, manual threshold and preprocessing first. Investigate the provisional 0.02 px radius-error target and report results, including the pixel baseline. |
+| T5–T7 | Seeded noise, expected line/arc/circle spans; flagged free-form fallback; self-intersection and open ring block. |
+| T8–T10 | DXF re-read units, layers, ring geometry, bounds; canonical determinism; stale calibration blocked with exit 3. |
+| T11 | Offscreen UI actions, slow job and a 20 ms heartbeat. During a controllable slow worker, no event-loop gap greater than 100 ms on the named dev machine and Cancel remains actionable. CI verifies state and worker behavior without wall-clock gating. |
+| T12 | Measure from accepted request through visible updated preview, including 250 ms debounce when exercised, with at least 30 runs on a fixed 2 MP dataset. Record median and nearest-rank p95 for warm runs and first-map cold timings separately. A5 applies to warm p95. |
+| T13–T14 | Deferred with spline and level 2 extensions. |
+| T15–T18 | Closed chain; independent FreeCAD import of each entity mode; seeded fit robustness at 0.05 mm noise; frozen-input A4 count. |
+| T19–T24 | Malformed/nonfinite schema; open or border touch; obsolete result discarded; failed audit preserves DXF; unknown/duplicate parents and wrong winding; canonical hash and path independence. |
+| T25–T28 | Unavailable camera/unsupported readback; partial calibration blocked; fallback cannot bypass topology; clockwise, signed-bulge and ARC re-read. |
+| T29–T38 | Detailed Work Area fixtures and performance procedure in [Work Area](15-work-area.md). |
+| T39–T40 | Exact-threshold plateaus and diagonal saddles in both polarities, manual and Otsu; nonidentity remap demonstrating raw sample support while guaranteed undistorted isolation holds. |
+| T41 | Reference first verifies with accepted stages but no prior verification. Rotated plate exercises the named dimension. Wrong or failed reference keeps production blocked. |
+| T42 | Camera/mount or control changes, same-pose H refit, file setup confirmation, archived verified export and explicit opt-in for independent unverified/synthetic rings. |
+| T43 | Clustered plane inliers, coverage, duplicate hold-out images, scale-equivalent H and projective pole crossing. |
+| T44 | Disconnected island, two outers, touching holes, tiny valid hole and merged silhouette with/without visible cue. Verify blocked known mismatch and explicit review path for ambiguous cases. |
+| T45 | Narrow webs, near tangencies, closure and local deviation; preserve original measured rings when fit settings change. |
+| T46 | DXF sweeps above 180°, across zero and negative; mixed fallback, closing bulge, topology independent of matching bounds. |
+| T47 | Accuracy join with rotated references, swapped feature IDs, missing repeats, duplicate observations and failed end verification. |
+| T48 | Interrupted generation commit, competing no-overwrite writers, obsolete revision before publish, report publication failure after a verified DXF commits, and mandatory report failure before an unverified DXF commits. |
 
-Reference parts: P1 acrylic 3 mm (three holes of 6, 10 and 20 mm, an 8 x 30 mm slot, four corner radii), P2 sheet metal 1.5 mm with irregular outline, P3 plywood or printed plate 6 mm for the thickness test. Each is laser-cut, printed or machined independently of the camera.
+CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/install. Explicitly mark hardware, manual FreeCAD and developer performance checks. Test physical failure fixtures for out-of-focus, one-sided shadow, missing board and overlap. Missing board during calibration is blocking. Focus, shadow and overlap are not universally identifiable from one silhouette. Record observed detection behavior and prevent publication on a declared fixture/quality mismatch. Current status is planning only, with no passing implementation or physical gate evidence.
 
-Reference values: measure every feature three times with calipers (resolution 0.01 mm), record the mean and spread in reference_measurements.csv; features are outer width, outer height, each hole diameter, one hole-to-hole distance and the slot length.
+## Revision 1.3 review resolutions
 
-Captures: 10 captures per part at each of 3 positions (centre, left, right) with a small rotation change, 90 images in total, same exposure, camera untouched; the session starts and ends with the verification length.
-
-Processing: run datumtrace run on every image with default settings, then datumtrace accuracy.
-
-Statistics, per feature: signed error e = measured minus reference, mean absolute error, maximum absolute error, repeatability standard deviation over the 10 captures; outer and hole biases reported separately.
-
-Variants: pixel-level against subpixel contours; fit on against fit off (entity count and deviation); parts at the field edge.
-
-Failure fixtures: out-of-focus image, shadow on one side, board missing, two parts overlapping; each must warn and block export.
-
-Acceptance. A1 to A6 of section 1 are checked from this protocol. If A1 fails, the README states the measured numbers, the dominant error source from section 7 and the setup change that would fix it; the target is never edited to match the result.
+| Review IDs | Governing contract | Verification |
+| --- | --- | --- |
+| C1–C2 | D16–D17, calibrated hull, independent reference operation | G1, T30, T36, T41, T43 |
+| C3–C4 | D18–D19, archive provenance and release gates | G2, T42, T47 |
+| H1–H2, M1 | Foreground ties, mask support and ROI boundaries | A9, T29–T40 |
+| H3–H4 | Calibration fit, session events and compatibility | T26, T33, T36, T41–T43 |
+| H5, H9 | Supported topology, preserve measured rings and validate fitted geometry | A2, A7, T44–T45 |
+| H6–H7 | Versioned stage handoffs and accuracy join | A6, T19, T24, T35, T47 |
+| H8, H10 | DXF re-read, atomic commit and failure semantics | A3, T8, T22, T28, T46, T48 |
+| M2–M3 | Frozen compression, CAD and performance fixtures | A4–A5, A8, T4, T12, T17–T18, T38 |
+| M4 | M0b diagnostics, M6r editor and owner-controlled scope changes | Ticket exits in the [roadmap](12-roadmap.md) |

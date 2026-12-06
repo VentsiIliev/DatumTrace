@@ -1,47 +1,14 @@
-# DATUMTRACE | Delivery
+# Release deliverables
 
-Revision 1.2 — proposed implementation baseline. Original plan content retained for traceability. Read `00-delivery.md` first; amendments override conflicting original requirements.
+Revision 1.3
 
+| Deliverable | Required content |
+| --- | --- |
+| README and quickstart | Original image, overlay and CAD result, pipeline explanation, reproducible CLI commands, measured results with limitations and the tested footprint/thickness. |
+| Results | Setup photo, instrument and reference evidence, G1/G2 results, feature errors, uncertainty and repeatability, thickness stress case, pixel/subpixel and fit comparisons, failure examples. |
+| Architecture and contracts | Entry points, layered responsibilities, ADRs, file contracts, acceptance traceability and pinned dependencies. |
+| Reproducible sample set | Three independently created reference part images, compatible profile, Work Area, verification/session provenance, archived rings, expected DXFs and reports. Clearly label synthetic or unverified examples. |
+| Demo | 60–90 s showing capture, Work Area selection, overlay, DXF and independent measurement in FreeCAD. Include Work Area and clipping screenshots and measured processed-pixel counts. |
+| CI and packages | Passing synthetic, offscreen and round-trip tests, lint, clean package build and install smoke tests. Record skips and separate hardware status. |
 
-
-## Revision 1.2 — work area amendment
-
-Include a sample `work_area.json`, reproducible CLI example, selection and clipping failure screenshots, and measured processed-pixel counts; document that fully excluded parts cannot be detected and full-frame undistortion remains possible.
-
-## Original plan reference
-
-# 13. Portfolio deliverables
-
-The repository is the proof of competence in camera calibration, machine vision and CAD geometry, so each deliverable answers one question a reviewer would ask.
-
-| Deliverable | Question it answers | Content |
-| --- | --- | --- |
-| README | What is this and does it work? | One-line summary, before and after image, pipeline figure, accuracy table with measured numbers, three-command quickstart, limitations |
-| Accuracy report (docs/results.md) | How accurate is it and how do you know? | Setup photo, protocol, per-feature error table, outer and hole bias, thickness test, failure cases |
-| Architecture note (docs/architecture.md) | Is it well engineered? | The layer diagram, dependency rule, data objects, decision table from section 2 |
-| Sample data | Can I reproduce it? | 3 reference part photos, calibration profile, expected DXF and report |
-| Demo video, 60-90 s | What does it look like in use? | Part under the camera, capture, overlay, CAD preview, export, open in FreeCAD, measure one dimension |
-| Case study page | What was hard? | The error budget, the parallax finding, the fit-versus-polyline result with entity counts |
-| Tests and CI badge | Is it maintained? | T1-T12 in GitHub Actions, pinned dependencies |
-
-Positioning lines for the profile and README
-
-Machine-vision pipeline from calibrated camera to metric CAD geometry, with measured accuracy
-
-Camera intrinsic and plane calibration with ChArUco, hold-out validation and error budget
-
-Python, OpenCV, NumPy, Shapely, ezdxf, PySide6, pytest
-
-Publishing checklist
-
-☐ Every image, part and line of code is independently created
-
-☐ README numbers copied from results.md, not from memory
-
-☐ Limitations section lists thickness, plane, backlight and part size limits
-
-☐ Licence file and pinned requirements present
-
-☐ Demo video shows an independent CAD tool measuring the exported file
-
-☐ The name DatumTrace is checked for trademark conflicts, or replaced with a neutral name
+Before publication confirm the provenance of all code, assets and samples, review dependency licenses, include the MIT license for the project's own code, and check the product name for trademark conflicts. Experimental demonstrations state the measured limitations and gate status. The owner approves any physical accuracy claim.
