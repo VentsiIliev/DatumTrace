@@ -94,3 +94,4 @@ CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/
 | M2–M3 | Frozen compression, CAD and performance fixtures | A4–A5, A8, T4, T12, T17–T18, T38 |
 | M4 | M0b diagnostics, M6r editor and owner-controlled scope changes | Ticket exits in the [roadmap](12-roadmap.md) |
 | D29 | Work Area editor preview and compatibility attestation | T33–T35; unbound drafts remain blocked by the shared resolver |
+| D30 | Desktop CAD review and guarded publication | T48, T51 and [offscreen export checks](../../tests/test_gui_export.py) for CLI digest parity, acknowledgment, overwrite, obsolete revision, cancellation and partial publication |

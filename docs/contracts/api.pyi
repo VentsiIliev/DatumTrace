@@ -386,6 +386,23 @@ class ReconstructionSettings:
     regularize: Literal[0, 1]
     splines: Literal["off"]
 
+@dataclass(frozen=True)
+class ResolvedSettings:
+    threshold: Threshold
+    polarity: Polarity
+    flatten: bool
+    fit_enabled: bool
+    tolerance_mm: float
+    corner_angle_deg: float
+    origin_mode: Literal["lower_left", "centroid"]
+    target: Literal["cad", "cam"]
+    polyline_mode: Literal["bulge", "entities"]
+    regularize: Literal[0, 1]
+    splines: Literal["off"]
+    expected_holes: int | None
+    work_area_path: Path | None
+    flat_field_path: Path | None
+
 @dataclass(frozen=True, slots=True)
 class MetricRing:
     id: int
@@ -687,6 +704,26 @@ def preview_baseline(
     allow_unverified: bool,
     report_requested: bool,
 ) -> Result[BaselineReview]: ...
+def reconstruction_settings(settings: ResolvedSettings) -> ReconstructionSettings: ...
+def build_export_report(
+    rings: WireDocument,
+    review: BaselineReview,
+    settings: ResolvedSettings,
+    *,
+    source_settings: WireDocument | None = None,
+    status: Literal["success", "preview"],
+    diagnostics: tuple[Diagnostic, ...] = (),
+    dxf_path: Path | None = None,
+) -> bytes: ...
+def load_project_review(
+    snapshot: ProjectSnapshot,
+) -> Result[tuple[WireDocument, ResolvedSettings]]: ...
+def protect_export_paths(
+    paths: tuple[Path, ...],
+    *,
+    source: Path,
+    project: ProjectSnapshot | None,
+) -> None: ...
 def publish_baseline(
     rings: WireDocument,
     review: BaselineReview,
@@ -700,6 +737,8 @@ def publish_baseline(
     overwrite: bool,
     allow_unverified: bool,
     revision_guard: AbstractContextManager[RevisionGuard] | None = None,
+    report_overwrite: bool | None = None,
+    cancelled: CancelCheck | None = None,
 ) -> tuple[Diagnostic, ...]: ...
 def reconstruct(
     rings: Rings,

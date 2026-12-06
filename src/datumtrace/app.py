@@ -47,6 +47,7 @@ from datumtrace.export.dxf import (
 )
 from datumtrace.export.dxf import write_baseline_dxf as _write_baseline_dxf
 from datumtrace.export.publication import atomic_publish
+from datumtrace.export.report import build_export_report, reconstruction_settings
 from datumtrace.export.review import (
     BaselineReview,
 )
@@ -181,6 +182,7 @@ __all__ = [
     "analyze_pixels",
     "attest_file_capture",
     "boundary_contact",
+    "build_export_report",
     "calibrate_intrinsics",
     "calibrate_plane",
     "calibration_digest",
@@ -198,15 +200,18 @@ __all__ = [
     "imaging_signature",
     "issue_camera_capture",
     "load_contract",
+    "load_project_review",
     "load_project_settings",
     "order_diagnostics",
     "preview_baseline",
+    "protect_export_paths",
     "publish_baseline",
     "rasterize_work_area",
     "raw_preview_stats",
     "read_frame",
     "read_source",
     "reconstruct",
+    "reconstruction_settings",
     "resolve_cli_settings",
     "resolve_work_area",
     "strict_json",
@@ -343,6 +348,91 @@ def preview_baseline(
     )
 
 
+def load_project_review(
+    snapshot: ProjectSnapshot,
+) -> Result[tuple[WireDocument, ResolvedSettings]]:
+    """Load current measured rings and settings from one project generation."""
+
+    def load() -> tuple[WireDocument, ResolvedSettings]:
+        rings_path = snapshot.asset_path("rings_path")
+        if rings_path is None:
+            raise ContractError(
+                diagnostic(
+                    "INPUT_NOT_FOUND",
+                    "project",
+                    "Detect the part before reviewing its CAD geometry.",
+                )
+            )
+        rings = read_document(Slot.RINGS, rings_path)
+        validate_relationships(rings, artifact=str(rings_path))
+        settings_path = snapshot.asset_path("settings_path")
+        settings = (
+            resolve_cli_settings()
+            if settings_path is None
+            else load_project_settings(settings_path, snapshot.root)
+        )
+        area_path = snapshot.asset_path("work_area_path")
+        if area_path != settings.work_area_path:
+            raise ContractError(diagnostic("STALE_WORK_AREA", "project"))
+        if area_path is not None:
+            area = WorkArea.from_document(read_document(Slot.WORK_AREA, area_path))
+            if (
+                area.imaging_signature is None
+                or area.pose_id is None
+                or canonical_digest(area.as_dict())
+                != rings.as_dict()["inputs"]["work_area_sha256"]
+            ):
+                raise ContractError(diagnostic("STALE_WORK_AREA", "project"))
+        return rings, settings
+
+    return contract_result(load)
+
+
+def protect_export_paths(
+    paths: tuple[Path, ...],
+    *,
+    source: Path,
+    project: ProjectSnapshot | None,
+) -> None:
+    """Reject project storage, input aliases and unsuitable publication paths."""
+    protected_paths = [source.resolve()]
+    storage = None
+    if project is not None:
+        storage = (project.root / "generations").resolve()
+        protected_paths.extend(
+            (project.root / name).resolve()
+            for name in ("manifest.json", ".project.lock")
+        )
+        for field in project.manifest.as_dict():
+            if (
+                field.endswith("_path")
+                and (asset := project.asset_path(field)) is not None
+            ):
+                protected_paths.append(asset)
+    if any(
+        path.is_symlink()
+        or (path.exists() and not path.is_file())
+        or (storage is not None and path.resolve().is_relative_to(storage))
+        or any(
+            path.resolve() == protected
+            or (path.exists() and protected.exists() and path.samefile(protected))
+            for protected in protected_paths
+        )
+        for path in paths
+    ):
+        raise ContractError(
+            diagnostic(
+                "INVALID_PATH",
+                "export",
+                "Choose output files distinct from the original inputs and project storage.",
+            )
+        )
+    if len({path.resolve() for path in paths}) != len(paths):
+        raise ContractError(
+            diagnostic("INVALID_PATH", "export", "Use distinct DXF and report paths.")
+        )
+
+
 def publish_baseline(
     rings: WireDocument,
     review: BaselineReview,
@@ -356,6 +446,8 @@ def publish_baseline(
     overwrite: bool,
     allow_unverified: bool,
     revision_guard: AbstractContextManager[RevisionGuard] | None = None,
+    report_overwrite: bool | None = None,
+    cancelled: CancelCheck | None = None,
 ) -> tuple[Diagnostic, ...]:
     """Publish a reviewed baseline DXF with provenance-aware report ordering."""
     try:
@@ -401,9 +493,7 @@ def publish_baseline(
             return (error.detail,)
         if entity_counts != review.dxf.entity_counts:
             return (diagnostic("ARTIFACT_MISMATCH", "export"),)
-    blocking = tuple(
-        item for item in review.publication_blocks if item.severity == "error"
-    )
+    blocking = current.publication_blocks
     if blocking:
         return blocking
     if reviewed_sha256 is None:
@@ -434,13 +524,26 @@ def publish_baseline(
             or output["dxf_sha256"] != review.dxf.sha256
         ):
             return (diagnostic("ARTIFACT_MISMATCH", "export"),)
-    if report_path is not None and report_path.resolve() == out_path.resolve():
-        return (diagnostic("INVALID_PATH", "export"),)
 
     def publish_files() -> tuple[Diagnostic, ...]:
+        replace_report = overwrite if report_overwrite is None else report_overwrite
+        try:
+            if report_path is not None and (
+                report_path.resolve() == out_path.resolve()
+                or (
+                    out_path.exists()
+                    and report_path.exists()
+                    and out_path.samefile(report_path)
+                )
+            ):
+                return (diagnostic("INVALID_PATH", "export"),)
+        except (OSError, RuntimeError, ValueError):
+            return (diagnostic("INVALID_PATH", "export"),)
         if independent:
             assert report_path is not None and report_data is not None
-            report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
+            report_error = atomic_publish(
+                report_path, report_data, overwrite=replace_report
+            )
             if report_error is not None:
                 return (report_error,)
             dxf_error = atomic_publish(out_path, review.dxf.data, overwrite=overwrite)
@@ -456,23 +559,36 @@ def publish_baseline(
         if dxf_error is not None:
             return (dxf_error,)
         if report_path is not None and report_data is not None:
-            report_error = atomic_publish(report_path, report_data, overwrite=overwrite)
+            report_error = atomic_publish(
+                report_path, report_data, overwrite=replace_report
+            )
             if report_error is not None:
-                if report_error.code == "COMMIT_DURABILITY_UNKNOWN":
-                    return (report_error,)
                 return (
                     diagnostic(
-                        "DXF_PUBLISHED_REPORT_FAILED", "export", artifact=str(out_path)
+                        "DXF_PUBLISHED_REPORT_FAILED",
+                        "export",
+                        f"DXF committed with SHA-256 {review.dxf.sha256}.",
+                        artifact=str(out_path),
                     ),
+                    report_error,
                 )
         return ()
 
+    if cancelled is not None and cancelled():
+        return (diagnostic("CANCELLED", "app"),)
     if revision_guard is None:
         return publish_files()
-    with revision_guard as guard:
-        if not guard.current:
-            return (diagnostic("OBSOLETE_REVISION", "app"),)
-        return publish_files()
+    try:
+        with revision_guard as guard:
+            if not guard.current:
+                return (diagnostic("OBSOLETE_REVISION", "app"),)
+            if cancelled is not None and cancelled():
+                return (diagnostic("CANCELLED", "app"),)
+            return publish_files()
+    except ContractError as error:
+        return (error.detail,)
+    except OSError as error:
+        return (diagnostic("WRITE_FAILED", "export", str(error)),)
 
 
 def load_contract(slot: Slot, path: Path) -> Result[WireDocument]:

@@ -43,5 +43,6 @@ Revision 1.3
 | D27 | Keep measured rings immutable and validate deterministic finite CAD candidates, including joints and fallbacks, against original geometry and CAD reopen. |
 | D28 | Record feature correspondences explicitly and register with a proper rigid transform. Keep synthetic qualification examples separate from physical evidence. |
 | D29 | Generate Work Area editor previews through the shared facade undistortion path. Bind a changed selection only after an explicit file setup confirmation against a verified calibration; otherwise persist it as an unbound draft. |
+| D30 | Desktop DXF publication uses the shared offline candidate digest and report encoding. A project export holds the generation revision guard at publication. Approve an overwrite only for the named existing destination. |
 
 D16–D18 record owner-confirmed decisions. The remaining review resolutions were made under the owner's delegation for revision 1.3. Reopen a decision through an ADR and update the traceability table in [Verification](11-verification.md). The owner signs off on the measured envelope, G1, G2, and any later change to release scope or accuracy claims.

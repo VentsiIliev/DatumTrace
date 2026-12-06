@@ -31,8 +31,15 @@ workspace supports project creation/opening, original image import, a Work Area
 editor with an undistorted view when calibration permits, and the five-stage
 calibration wizard. Work Area drafts are committed as unbound project
 selections unless the operator confirms the verified imaging setup; unbound
-selections remain blocked for metric detection. Capture, detection,
-reconstruction and export are implemented in later work packages. The wizard
-reads diagnostic and image evidence without opening a camera, then saves only a
-verified calibration profile into the active project. Run `deactivate` to exit
-the virtual environment.
+selections remain blocked for metric detection. The wizard reads diagnostic
+and image evidence without opening a camera and saves a verified calibration
+profile into the active project.
+
+Use **Export…** to review a project's current measured rings, or choose
+**File → Review archived rings…** to review a standalone rings file without a
+camera. To try the standalone flow, open `docs/contracts/fixtures/synthetic_rings.json`,
+choose a DXF and JSON report destination, and enable unverified export. Inspect
+the overlay and geometry summary, accept the current candidate, and choose
+**Export DXF**. Changing the target or origin requires a new review. The
+desktop Capture, Detect and Optimize actions are placeholders. Run
+`deactivate` to exit the virtual environment.

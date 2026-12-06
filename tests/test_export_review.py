@@ -6,12 +6,11 @@ import json
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from types import SimpleNamespace
 
 import ezdxf
 import pytest
 
-from datumtrace import app, cli, export_cli
+from datumtrace import app, cli
 from datumtrace.project.generation import ProjectStore
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs" / "contracts" / "fixtures"
@@ -154,11 +153,13 @@ def test_publish_revision_guard_blocks_obsolete_project(tmp_path) -> None:
 
     output = tmp_path / "obsolete.dxf"
     report_path = tmp_path / "obsolete.json"
-    report_data = export_cli._report(
+    source = app.load_contract(app.Slot.SETTINGS_INPUT, SETTINGS)
+    assert isinstance(source, app.Ok)
+    report_data = app.build_export_report(
         rings,
         review,
         settings,
-        SimpleNamespace(settings=SETTINGS),
+        source_settings=source.value,
         status="success",
         dxf_path=output,
     )

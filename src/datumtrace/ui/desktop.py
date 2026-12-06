@@ -39,6 +39,7 @@ from datumtrace import app
 from datumtrace.calibration.charuco import Board
 from datumtrace.project.generation import ProjectStore
 from datumtrace.project.wire import Slot, encode_document, read_document
+from datumtrace.ui.export_dialog import ExportDialog
 from datumtrace.ui.work_area_editor import WorkAreaEditor
 
 T = TypeVar("T")
@@ -608,6 +609,8 @@ class MainWindow(QMainWindow):
         shell = QWidget(self)
         layout = QVBoxLayout(shell)
         top = QHBoxLayout()
+        project_menu = self.menuBar().addMenu("File")
+        project_menu.addAction("Review archived rings…", self._review_archived_rings)
         self._toolbar_buttons: list[QPushButton] = []
         for label, callback in (
             ("New project", self._new_project),
@@ -618,12 +621,15 @@ class MainWindow(QMainWindow):
             ("Calibrate", self._calibrate),
             ("Detect", self._not_in_this_issue),
             ("Optimize", self._not_in_this_issue),
-            ("Export…", self._not_in_this_issue),
+            ("Export…", self._export),
         ):
             button = QPushButton(label, shell)
             button.clicked.connect(callback)
             top.addWidget(button)
             self._toolbar_buttons.append(button)
+        self._export_button = self._toolbar_buttons[-1]
+        self._export_button.setEnabled(False)
+        self._export_button.setToolTip("A current measured rings result is required.")
         self._theme_button = QPushButton("Dark theme", shell)
         self._theme_button.setCheckable(True)
         self._theme_button.setChecked(
@@ -735,6 +741,7 @@ class MainWindow(QMainWindow):
             return
         try:
             self._store = ProjectStore.create(Path(path), created_at=datetime.now(UTC))
+            self._reset_project_worker()
             self._refresh_project()
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Could not create project", str(error))
@@ -747,9 +754,7 @@ class MainWindow(QMainWindow):
     def _open_project(self, path: Path) -> None:
         try:
             self._store = ProjectStore.open(path)
-            revision = self._store.snapshot().revision
-            if revision > self._worker.revision:
-                self._worker.advance_revision(revision)
+            self._reset_project_worker()
             self._refresh_project()
             source_path = self._store.snapshot().asset_path("source_path")
             if source_path is not None:
@@ -759,6 +764,20 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError, app.ContractError) as error:
             QMessageBox.critical(self, "Could not open project", str(error))
             self._store = None
+            self._export_button.setEnabled(False)
+
+    def _reset_project_worker(self) -> None:
+        assert self._store is not None
+        self._worker.close()
+        self._worker = app.SingleWorker()
+        revision = self._store.snapshot().revision
+        if revision:
+            self._worker.advance_revision(revision)
+        self._source_frame = None
+        self._source_encoded = None
+        self._source_pixmap = None
+        self._source_name = "Import an image or capture a frame."
+        self._source_view.setText(self._source_name)
 
     def _refresh_project(self) -> None:
         if self._store is None:
@@ -770,6 +789,8 @@ class MainWindow(QMainWindow):
         self._status.setText(
             f"Project {self._store.root} · revision {snapshot.revision}"
         )
+        available = snapshot.asset_path("rings_path") is not None
+        reason = "A current measured rings result is required."
         work_area_path = snapshot.asset_path("work_area_path")
         if work_area_path is None:
             self._detection_summary.setText(
@@ -788,6 +809,9 @@ class MainWindow(QMainWindow):
                     if not area.enabled
                     else "Saved selection · compatibility checked at detection"
                 )
+                if area.imaging_signature is None or area.pose_id is None:
+                    available = False
+                    reason = "Reconfirm the saved Work Area or reset to full frame."
                 self._detection_summary.setText(
                     "Threshold: Auto\nPolarity: Dark on light\n"
                     f"Work Area: {state}\n"
@@ -795,9 +819,47 @@ class MainWindow(QMainWindow):
                     f"margin {area.boundary_margin_px} px\nFlat field: Off"
                 )
             except (OSError, ValueError, app.ContractError) as error:
+                available = False
+                reason = "Repair or replace the saved Work Area."
                 self._detection_summary.setText(
                     f"Work Area: Invalid saved selection · {error}"
                 )
+
+        self._export_button.setEnabled(available)
+        self._export_button.setToolTip("" if available else reason)
+
+    def _export(self) -> None:
+        if self._store is None:
+            return
+        snapshot = self._store.snapshot()
+        source = snapshot.asset_path("rings_path")
+        if source is None:
+            self._refresh_project()
+            return
+        if snapshot.revision > self._worker.revision:
+            self._worker.advance_revision(snapshot.revision)
+        self._show_export_dialog(
+            ExportDialog(
+                source, self._worker, self, store=self._store, snapshot=snapshot
+            )
+        )
+
+    def _review_archived_rings(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Review archived rings", "", "JSON (*.json)"
+        )
+        if path:
+            snapshot = None if self._store is None else self._store.snapshot()
+            self._show_export_dialog(
+                ExportDialog(Path(path), self._worker, self, snapshot=snapshot)
+            )
+
+    def _show_export_dialog(self, dialog: ExportDialog) -> None:
+        dialog.exec()
+        self._refresh_project()
+        if dialog.result_message:
+            self._status.setText(dialog.result_message)
+        dialog.deleteLater()
 
     def _import_image(self) -> None:
         if self._store is None:
@@ -972,7 +1034,12 @@ class MainWindow(QMainWindow):
             image_is_undistorted=image_is_undistorted,
             parent=self,
         )
-        if editor.exec() != QDialog.DialogCode.Accepted or editor.work_area is None:
+        self._export_button.setEnabled(False)
+        try:
+            accepted = editor.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._refresh_project()
+        if not accepted or editor.work_area is None:
             return
         area = editor.work_area
         area_document = area.to_document()
