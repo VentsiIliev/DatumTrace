@@ -555,6 +555,12 @@ class CalibrationResult:
     diagnostics: tuple[Diagnostic, ...]
 
 @dataclass(frozen=True, slots=True)
+class IntrinsicsAttempt:
+    result: CalibrationResult
+    log_path: Path | None
+    log_error: Diagnostic | None
+
+@dataclass(frozen=True, slots=True)
 class Line:
     start_mm: PointMm
     end_mm: PointMm
@@ -753,6 +759,16 @@ def calibrate_intrinsics(
     fixed_controls_confirmed: bool,
     cancel: CancelCheck | None = None,
 ) -> CalibrationResult: ...
+def run_intrinsics_attempt(
+    training_paths: tuple[Path, ...],
+    holdout_paths: tuple[Path, ...],
+    board: Board,
+    *,
+    camera: Camera,
+    fixed_controls_confirmed: bool,
+    log_path: Path,
+    cancel: CancelCheck | None = None,
+) -> IntrinsicsAttempt: ...
 def calibrate_plane(
     frame: Frame,
     profile: CalibrationProfile,

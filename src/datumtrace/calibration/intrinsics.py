@@ -391,10 +391,18 @@ def calibrate_intrinsics(
                 )
             errors.append(_holdout_error(view, fit))
         holdout_rms = _rms(errors)
-        if _rms(fit.errors) > _TRAIN_LIMIT or holdout_rms > _HOLDOUT_LIMIT:
-            raise _FitFailure(
-                "The training or independent hold-out RMS exceeds its limit."
-            )
+        training_rms = _rms(fit.errors)
+        if training_rms > _TRAIN_LIMIT or holdout_rms > _HOLDOUT_LIMIT:
+            failures = []
+            for label, rms, limit in (
+                ("Training", training_rms, _TRAIN_LIMIT),
+                ("Independent hold-out", holdout_rms, _HOLDOUT_LIMIT),
+            ):
+                comparison = "exceeds" if rms > limit else "is within"
+                failures.append(
+                    f"{label} RMS {rms:.4f} px {comparison} the {limit:.2f} px limit."
+                )
+            raise _FitFailure(" ".join(failures))
     except _FitFailure as error:
         details = (diagnostic("CALIBRATION_QUALITY", "calibration", str(error)),)
     except cv2.error:

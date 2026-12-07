@@ -1,7 +1,9 @@
 """Production calibration against independent synthetic image and point oracles."""
 
+import json
 from dataclasses import replace
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from runpy import run_path
 
@@ -174,12 +176,46 @@ def test_holdout_noise_fails_independently_without_changing_training(projected):
     outcome = _calibrate(training, holdout)
     assert outcome.status == "failed"
     assert outcome.diagnostics[0].code == "CALIBRATION_QUALITY"
+    message = outcome.diagnostics[0].message
+    assert "Training RMS" in message and "is within the 0.50 px limit" in message
+    assert (
+        "Independent hold-out RMS" in message and "exceeds the 0.70 px limit" in message
+    )
     assert outcome.profile is not None
     intrinsics = outcome.profile.as_dict()["intrinsics"]
     assert intrinsics["status"] == "failed"
     assert intrinsics["training_rms_px"] < 1e-4
     assert intrinsics["holdout_rms_px"] > 0.70
     np.testing.assert_allclose(intrinsics["K"], expected_k, atol=1e-3, rtol=0)
+
+
+def test_intrinsics_attempt_logs_failed_fit_and_source_hash(tmp_path):
+    source = tmp_path / "view.png"
+    assert cv2.imwrite(str(source), np.zeros(SIZE[::-1], dtype=np.uint8))
+    original = source.read_bytes()
+    log_path = tmp_path / "fit-logs" / "attempt.json"
+    attempt = app.run_intrinsics_attempt(
+        (source,),
+        (source,),
+        BOARD,
+        camera=CAMERA,
+        fixed_controls_confirmed=False,
+        log_path=log_path,
+    )
+    assert attempt.log_path == log_path
+    assert attempt.log_error is None
+    assert attempt.result.status == "failed"
+    log = json.loads(log_path.read_text(encoding="utf-8"))
+    assert log["status"] == "failed"
+    assert log["diagnostics"][0]["message"] == attempt.result.diagnostics[0].message
+    assert log["diagnostics"][0]["code"] == "ARTIFACT_MISMATCH"
+    assert "occurs more than once" in log["diagnostics"][0]["message"]
+    assert [entry["role"] for entry in log["images"]] == ["training", "holdout"]
+    assert all(entry["path"] == str(source) for entry in log["images"])
+    assert all(
+        entry["image_sha256"] == sha256(original).hexdigest() for entry in log["images"]
+    )
+    assert source.read_bytes() == original
 
 
 def test_duplicate_is_rejected_before_corner_extraction(projected):

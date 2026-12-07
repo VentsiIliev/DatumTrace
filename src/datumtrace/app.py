@@ -1,5 +1,6 @@
 """Headless application facade for P0 document and diagnostics adapters."""
 
+import json
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -165,6 +166,7 @@ __all__ = [
     "Frame",
     "Geometry",
     "GeometryStats",
+    "IntrinsicsAttempt",
     "JobOutcome",
     "JobToken",
     "Line",
@@ -239,6 +241,7 @@ __all__ = [
     "reconstruction_settings",
     "resolve_cli_settings",
     "resolve_work_area",
+    "run_intrinsics_attempt",
     "save_live_capture",
     "strict_json",
     "undistorted_preview",
@@ -1225,6 +1228,84 @@ def calibrate_intrinsics(
     if isinstance(outcome, Failure):
         return CalibrationResult("failed", None, outcome.diagnostics)
     return outcome.value
+
+
+@dataclass(frozen=True, slots=True)
+class IntrinsicsAttempt:
+    result: CalibrationResult
+    log_path: Path | None
+    log_error: Diagnostic | None
+
+
+def run_intrinsics_attempt(
+    training_paths: tuple[Path, ...],
+    holdout_paths: tuple[Path, ...],
+    board: Board,
+    *,
+    camera: Camera,
+    fixed_controls_confirmed: bool,
+    log_path: Path,
+    cancel: CancelCheck | None = None,
+) -> IntrinsicsAttempt:
+    """Fit archived board views and keep a local log for successful and failed attempts."""
+    started = datetime.now(UTC)
+    images: list[JsonObject] = []
+
+    def frames(paths: tuple[Path, ...], role: str) -> tuple[Frame, ...]:
+        frames = []
+        for path in paths:
+            if cancel is not None and cancel():
+                raise ContractError(diagnostic("CANCELLED", "app"))
+            entry: JsonObject = {"role": role, "path": str(path), "image_sha256": None}
+            images.append(entry)
+            result = read_frame(path, source_id=camera.source_id)
+            if isinstance(result, Failure):
+                raise ContractError(result.diagnostics[0])
+            entry["image_sha256"] = result.value.image_sha256
+            frames.append(result.value)
+        return tuple(frames)
+
+    loaded = contract_result(
+        lambda: (frames(training_paths, "training"), frames(holdout_paths, "holdout"))
+    )
+    if isinstance(loaded, Failure):
+        result = CalibrationResult("failed", None, loaded.diagnostics)
+    else:
+        result = calibrate_intrinsics(
+            *loaded.value,
+            board,
+            camera=camera,
+            created_at=started,
+            fixed_controls_confirmed=fixed_controls_confirmed,
+            cancel=cancel,
+        )
+    log = {
+        "stage": "intrinsics",
+        "started_at": started.isoformat().replace("+00:00", "Z"),
+        "status": result.status,
+        "diagnostics": [asdict(item) for item in result.diagnostics],
+        "fit": None
+        if result.profile is None
+        else result.profile.as_dict()["intrinsics"],
+        "board": asdict(board),
+        "camera": asdict(camera),
+        "fixed_controls_confirmed": fixed_controls_confirmed,
+        "images": images,
+    }
+    detail: Diagnostic | None
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        detail = diagnostic(
+            "WRITE_FAILED", "export", str(error), artifact=str(log_path)
+        )
+    else:
+        detail = atomic_publish(
+            log_path,
+            (json.dumps(log, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+            overwrite=False,
+        )
+    return IntrinsicsAttempt(result, log_path if detail is None else None, detail)
 
 
 def calibrate_plane(

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -128,6 +129,7 @@ class CalibrationWizard(QDialog):
         self.verified_live_session: str | None = None
         self._verified_reference: bytes | None = None
         self._profile: app.WireDocument | None = None
+        self._last_fit_log: Path | None = None
         self._verified_profile: app.WireDocument | None = None
         self._future: Future[app.JobOutcome[object]] | None = None
         self._active_cancel: Event | None = None
@@ -266,6 +268,7 @@ class CalibrationWizard(QDialog):
         offline.setVisible(self._use_saved_views.isChecked())
         form.addRow(self._use_saved_views)
         form.addRow(offline)
+        self._board_log_button = self._add_fit_log_button(form)
 
     def _build_intrinsics_page(self) -> None:
         _, form = self._page(
@@ -275,6 +278,42 @@ class CalibrationWizard(QDialog):
         self._intrinsics_summary = QLabel("Intrinsics have not been fitted.", self)
         self._intrinsics_summary.setWordWrap(True)
         form.addRow("Fit and gates", self._intrinsics_summary)
+        self._review_log_button = self._add_fit_log_button(form)
+
+    def _add_fit_log_button(self, form: QFormLayout) -> QPushButton:
+        button = QPushButton("View fit log…", self)
+        button.clicked.connect(self._view_fit_log)
+        form.addRow(button)
+        return button
+
+    def _view_fit_log(self) -> None:
+        path = self._last_fit_log
+        if path is None:
+            return
+        try:
+            contents = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            QMessageBox.warning(
+                self, "Intrinsics fit log", f"Could not read the fit log. {error}"
+            )
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Intrinsics fit log")
+        dialog.resize(800, 560)
+        layout = QVBoxLayout(dialog)
+        location = QLabel(str(path), dialog)
+        location.setTextFormat(Qt.TextFormat.PlainText)
+        location.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        location.setWordWrap(True)
+        layout.addWidget(location)
+        details = QPlainTextEdit(contents, dialog)
+        details.setReadOnly(True)
+        layout.addWidget(details)
+        close = QPushButton("Close", dialog)
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
 
     def _build_plane_page(self) -> None:
         _, form = self._page(
@@ -351,6 +390,8 @@ class CalibrationWizard(QDialog):
         self._import_setup_button.setEnabled(self._future is None)
         live = self._live_camera is not None
         idle = self._future is None
+        self._board_log_button.setEnabled(idle and self._last_fit_log is not None)
+        self._review_log_button.setEnabled(idle and self._last_fit_log is not None)
         collect = live and idle and not self._use_saved_views.isChecked()
         self._live_preview.setVisible(live and self._stage in {1, 3, 4})
         self._capture_training.setText(
@@ -696,38 +737,35 @@ class CalibrationWizard(QDialog):
             self._status.setText(f"Board views are incomplete: {error}")
             return
 
-        def operation(_snapshot: object, cancelled: Event) -> object:
-            training = tuple(
-                self._read_frame(path, source_id=camera.source_id)
-                for path in training_paths
-            )
-            holdout = tuple(
-                self._read_frame(path, source_id=camera.source_id)
-                for path in holdout_paths
-            )
-            return app.calibrate_intrinsics(
-                training,
-                holdout,
+        log_path = self._capture_dir / "fit-logs" / f"intrinsics-{uuid4().hex}.json"
+
+        def operation(_snapshot: object, cancelled: Event) -> app.IntrinsicsAttempt:
+            return app.run_intrinsics_attempt(
+                training_paths,
+                holdout_paths,
                 board,
                 camera=camera,
-                created_at=datetime.now(UTC),
                 fixed_controls_confirmed=fixed_controls_confirmed,
+                log_path=log_path,
                 cancel=cancelled.is_set,
             )
 
-        def complete(result: object) -> None:
-            fit = result
-            if (
-                not isinstance(fit, app.CalibrationResult)
-                or fit.status != "success"
-                or fit.profile is None
-            ):
-                reasons = "; ".join(d.message for d in getattr(fit, "diagnostics", ()))
+        def complete(attempt: app.IntrinsicsAttempt) -> None:
+            fit = attempt.result
+            self._last_fit_log = attempt.log_path
+            log_status = (
+                f" Could not save the fit log. {attempt.log_error.message}"
+                if attempt.log_error is not None
+                else ""
+            )
+            if fit.status != "success" or fit.profile is None:
+                reasons = " ".join(d.message for d in fit.diagnostics)
                 self._intrinsics_summary.setText(
                     f"Failed: {reasons or 'intrinsics gates not met'}"
                 )
                 self._status.setText(
                     f"Intrinsics fit failed. {reasons or 'Check the board definition and replace unsuitable images.'}"
+                    f"{log_status}"
                 )
                 return
             self._profile = fit.profile
@@ -740,7 +778,9 @@ class CalibrationWizard(QDialog):
                 f"excluded views {len(intrinsics['excluded_sha256'])} · "
                 f"profile {fit.profile.digest}"
             )
-            self._status.setText("Intrinsics profile is ready for plane mapping.")
+            self._status.setText(
+                f"Intrinsics profile is ready for plane mapping.{log_status}"
+            )
             self._stage = 2
             self._show_stage()
 

@@ -68,7 +68,10 @@ measured reference in their own steps. The wizard saves each full-resolution
 image under the workspace's `calibration-captures/` folder. Import controls are
 available for existing definitions and images. The wizard restores the last
 valid board definition for this workspace. If training coverage fails, it lists
-the missing parts of the image on the Board Views page.
+the missing parts of the image on the Board Views page. **View fit log…** on
+Board views and Intrinsics review opens the latest attempt, including diagnostics,
+available RMS values and the selected inputs. Logs are saved as JSON in the
+session's `calibration-captures/<session>/fit-logs/` directory.
 
 **Setup → Work Area…** edits a frozen capture and
 records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)
