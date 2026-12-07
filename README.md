@@ -37,6 +37,13 @@ controls** to send edits to the device and read back the result. A control
 marked unavailable or inactive is shown without an editor. The camera driver
 determines which settings persist after a disconnect.
 
+**Use fast MJPG preview when starting the camera** is preselected for a saved
+resolution above 640 × 480 unless you have already saved a preference. Fast
+preview is for framing. Click **Start measurement session** when you are ready
+to capture or calibrate. This switches to an uncompressed stream at the same
+requested size and starts a new session. If the driver cannot negotiate MJPG at
+that size, DatumTrace opens the uncompressed mode and shows what it negotiated.
+
 Menu controls show only the options advertised by the driver. To set manual
 focus or white balance, switch its automatic control to **Off** and apply that
 change first. The dialog rereads the camera and exposes the manual value when

@@ -1068,7 +1068,18 @@ class MainWindow(QMainWindow):
             not busy and camera is not None and camera.capture_button.isEnabled()
         )
         self._capture_button.setEnabled(available)
-        if available and self._status.text() == "Choose a camera in Setup to begin.":
+        if (
+            camera is not None
+            and camera.preview_is_compressed
+            and self._status.text() == "Choose a camera in Setup to begin."
+        ):
+            self._status.setText(
+                "Fast preview ready. Start a measurement session to capture."
+            )
+        if available and self._status.text() in {
+            "Choose a camera in Setup to begin.",
+            "Fast preview ready. Start a measurement session to capture.",
+        }:
             self._status.setText("Camera ready. Capture a frame.")
         self._convert_button.setEnabled(available and self._source_frame is not None)
         self._export_button.setEnabled(
@@ -1522,6 +1533,11 @@ class MainWindow(QMainWindow):
         )
 
     def _calibrate(self) -> None:
+        if self._camera_panel is not None and self._camera_panel.preview_is_compressed:
+            self._status.setText(
+                "Start a measurement session before opening calibration."
+            )
+            return
         if self._store is None:
             QMessageBox.information(
                 self,

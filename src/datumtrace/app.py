@@ -807,6 +807,7 @@ def open_live_camera(
     *,
     requested_size: Size | None = None,
     open_camera: CameraFactory | None = None,
+    preview_only: bool = False,
 ) -> Result[LiveCamera]:
     if requested_size is not None and (
         len(requested_size) != 2
@@ -821,7 +822,11 @@ def open_live_camera(
                 ),
             )
         )
-    return contract_result(lambda: LiveCamera(device, requested_size, open_camera))
+    return contract_result(
+        lambda: LiveCamera(
+            device, requested_size, open_camera, preview_only=preview_only
+        )
+    )
 
 
 def capture_calibration_image(

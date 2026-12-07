@@ -270,11 +270,22 @@ def _size(properties: Mapping[str, object], device: Path) -> Size:
 
 
 class _OpenCVStream:
-    def __init__(self, device: Path, size: Size | None, capture: bool) -> None:
+    def __init__(
+        self,
+        device: Path,
+        size: Size | None,
+        capture: bool,
+        *,
+        preview_only: bool = False,
+    ) -> None:
         self._camera = cv2.VideoCapture(str(device), cv2.CAP_V4L2)
         try:
             if self._camera.isOpened():
-                if (
+                if preview_only:
+                    self._camera.set(
+                        cv2.CAP_PROP_FOURCC, int.from_bytes(b"MJPG", "little")
+                    )
+                elif (
                     capture
                     and _fourcc(self._camera.get(cv2.CAP_PROP_FOURCC))
                     not in _RAW_FORMATS
@@ -285,6 +296,9 @@ class _OpenCVStream:
                 if size is not None:
                     self._camera.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
                     self._camera.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+                if preview_only:
+                    self._camera.set(cv2.CAP_PROP_BUFFERSIZE, 2)
+                    self._camera.set(cv2.CAP_PROP_FPS, 30)
         except cv2.error:
             self._camera.release()
             raise
@@ -309,7 +323,12 @@ class _OpenCVStream:
 
 
 def _negotiate(
-    camera: CameraStream, device: Path, requested_size: Size | None, capture: bool
+    camera: CameraStream,
+    device: Path,
+    requested_size: Size | None,
+    capture: bool,
+    *,
+    preview_only: bool = False,
 ) -> tuple[Size, str | None]:
     if not camera.isOpened():
         raise _unavailable(device, "Could not open the V4L2 capture device.")
@@ -322,7 +341,9 @@ def _negotiate(
             device, f"The camera negotiated {size}, requested {requested_size}."
         )
     pixel_format = _fourcc(properties.get("fourcc"))
-    if capture and pixel_format not in _RAW_FORMATS:
+    if preview_only and pixel_format != "MJPG":
+        raise _unavailable(device, "Could not negotiate MJPG for fast preview.")
+    if capture and not preview_only and pixel_format not in _RAW_FORMATS:
         raise _unavailable(device, "Could not negotiate an uncompressed camera mode.")
     return size, pixel_format
 
@@ -350,14 +371,21 @@ class LiveCamera:
         device: Path,
         requested_size: Size | None,
         open_camera: CameraFactory | None,
+        *,
+        preview_only: bool = False,
     ) -> None:
         node = _device_path(device)
-        factory = _OpenCVStream if open_camera is None else open_camera
         try:
-            camera = factory(node, requested_size, True)
+            camera = (
+                _OpenCVStream(node, requested_size, True, preview_only=True)
+                if preview_only and open_camera is None
+                else (_OpenCVStream if open_camera is None else open_camera)(
+                    node, requested_size, True
+                )
+            )
             try:
                 self.image_size, self.pixel_format = _negotiate(
-                    camera, device, requested_size, True
+                    camera, device, requested_size, True, preview_only=preview_only
                 )
             except BaseException:
                 camera.close()
@@ -367,6 +395,7 @@ class LiveCamera:
                 device, "Could not open the V4L2 capture device."
             ) from error
         self.device = device
+        self.preview_only = preview_only
         self.session_id = uuid4().hex
         self._camera: CameraStream | None = camera
 
@@ -464,6 +493,14 @@ class LiveCamera:
             ) from error
 
     def capture(self) -> SourceCapture:
+        if self.preview_only:
+            raise ContractError(
+                diagnostic(
+                    "SETUP_NOT_CONFIRMED",
+                    "capture",
+                    "Start an uncompressed measurement session before capturing an image.",
+                )
+            )
         try:
             pixels = self._read()
             return snapshot_camera(

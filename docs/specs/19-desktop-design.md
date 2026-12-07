@@ -27,6 +27,12 @@ the serial workspace worker. New captures invalidate derived rings, reports
 and review. The Work Area editor uses the last saved frame while the stream
 remains open. Use CLI diagnostics for detailed uniformity measurements.
 
+Fast preview requests MJPG at 30 FPS with a shallow driver buffer. It is an
+optional framing stream. **Start measurement session** closes it and opens an
+uncompressed stream with a new session identity. Capture and live calibration
+require that measurement stream. Show the negotiated preview format and any
+fallback to the uncompressed mode.
+
 Use the host's default UI font, a monospaced font for coordinates and hashes and a minimum 13 px logical base size on the reference layout. Provide neutral light and dark palettes. In both themes use distinct foreground, panel, selected, warning, error and stale states. All interactive controls have text labels or accessible names. Keep text contrast ≥4.5:1 and indicate warning, error and stale status with text as well as color. Preserve focus on the initiating control unless a dialog opens; return focus when it closes. Use native dialogs for opening/saving when supported.
 
 ## Viewports and Work Area

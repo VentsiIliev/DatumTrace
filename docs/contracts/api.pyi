@@ -229,6 +229,7 @@ class LiveCamera:
     image_size: Size
     pixel_format: str | None
     session_id: str
+    preview_only: bool
     def preview(self) -> CameraPreview: ...
     def setup(self) -> CameraDiagnostics: ...
     def set_controls(self, changes: Mapping[str, int]) -> CameraDiagnostics: ...
@@ -675,6 +676,7 @@ def open_live_camera(
     *,
     requested_size: Size | None = None,
     open_camera: CameraFactory | None = None,
+    preview_only: bool = False,
 ) -> Result[LiveCamera]: ...
 def save_live_capture(
     camera: LiveCamera, store: ProjectStore, *, revision: int

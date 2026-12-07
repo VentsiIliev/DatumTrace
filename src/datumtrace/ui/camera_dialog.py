@@ -7,6 +7,7 @@ from typing import TypeVar, cast
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal  # type: ignore[import-not-found]
 from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
 from PySide6.QtWidgets import (  # type: ignore[import-not-found]
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -60,6 +61,7 @@ class CameraDialog(QDialog):
         self._edit_pending = False
         self._capture_revision: int | None = None
         self._request_settings_read = False
+        self._start_measurement = False
         self._controls_pending: dict[str, int] | None = None
         self.device = QComboBox(self)
         self.device.setSizeAdjustPolicy(
@@ -72,6 +74,16 @@ class CameraDialog(QDialog):
         self.refresh_button.clicked.connect(self._refresh_devices)
         self.width_px = self._size_field("camera_width")
         self.height_px = self._size_field("camera_height")
+        high_resolution = self.width_px.value() > 640 or self.height_px.value() > 480
+        self._prefer_fast = QCheckBox(
+            "Use fast MJPG preview when starting the camera", self
+        )
+        self._prefer_fast.setChecked(
+            bool(preferences.value("camera_fast_preview", high_resolution, type=bool))
+        )
+        self._measurement_button = QPushButton("Start measurement session", self)
+        self._measurement_button.clicked.connect(self._switch_to_measurement)
+        self._measurement_button.hide()
         self.preview = ImagePreview("Start the camera to see the live image.", self)
         self.status = QLabel(
             "Create or open a project to save captures."
@@ -114,6 +126,7 @@ class CameraDialog(QDialog):
         self._form.addRow("Capture size (px)", size)
         layout = QVBoxLayout(self)
         if embedded:
+            self._form.addRow(self._prefer_fast)
             self.setWindowFlags(Qt.WindowType.Widget)
             settings = QDialog(self)
             settings.setWindowTitle("Camera settings")
@@ -144,6 +157,10 @@ class CameraDialog(QDialog):
             layout.addLayout(self._form)
         layout.addWidget(self.preview, 1)
         layout.addWidget(self.status)
+        if embedded:
+            layout.addWidget(self._measurement_button)
+        else:
+            self._prefer_fast.hide()
         if not embedded:
             actions = QHBoxLayout()
             actions.addWidget(self.connect_button)
@@ -217,11 +234,12 @@ class CameraDialog(QDialog):
         self.refresh_button.setEnabled(editable)
         self.width_px.setEnabled(editable)
         self.height_px.setEnabled(editable)
+        self._prefer_fast.setEnabled(editable)
         self.connect_button.setText("Stop camera" if active else "Start camera")
         self.connect_button.setEnabled(editable or (active and not stopping))
         self.capture_button.setEnabled(
             self._store is not None
-            and active
+            and self.live_camera is not None
             and self._has_preview
             and self._capture_revision is None
             and not stopping
@@ -230,6 +248,10 @@ class CameraDialog(QDialog):
             self._saved and self._capture_revision is None and not stopping
         )
         self.close_button.setEnabled(not self._exit_requested)
+        self._measurement_button.setVisible(
+            self._embedded and self.preview_is_compressed
+        )
+        self._measurement_button.setEnabled(not stopping)
 
     def _submit(
         self,
@@ -266,22 +288,43 @@ class CameraDialog(QDialog):
             self._disconnecting = True
             self.status.setText("Stopping camera…")
         else:
-            device = self._selected_path()
-            width, height = self.width_px.value(), self.height_px.value()
-            if not device.startswith("/dev/") or bool(width) != bool(height):
-                self.status.setText(
-                    "Select a camera or enter a /dev/ path. Set both dimensions or leave both at Default."
-                )
-                return
-            self.status.setText("Opening camera…")
-            size = (width, height) if width and height else None
-            self._submit(
-                lambda: app.open_live_camera(Path(device), requested_size=size),
-                self._connected,
-            )
+            self._open_camera(fast=self._embedded and self._prefer_fast.isChecked())
         self._refresh_actions()
 
-    def _connected(self, result: app.Result[app.LiveCamera]) -> None:
+    def _open_camera(self, *, fast: bool) -> None:
+        device = self._selected_path()
+        width, height = self.width_px.value(), self.height_px.value()
+        if not device.startswith("/dev/") or bool(width) != bool(height):
+            self.status.setText(
+                "Select a camera or enter a /dev/ path. Set both dimensions or leave both at Default."
+            )
+            return
+        self.status.setText("Opening camera…")
+        size = (width, height) if width and height else None
+
+        def open_stream() -> app.Result[app.LiveCamera]:
+            if fast:
+                result = app.open_live_camera(
+                    Path(device), requested_size=size, preview_only=True
+                )
+                if isinstance(result, app.Ok):
+                    return result
+            return app.open_live_camera(Path(device), requested_size=size)
+
+        self._submit(
+            open_stream, lambda result: self._connected(result, fast_requested=fast)
+        )
+
+    def _switch_to_measurement(self) -> None:
+        if self.preview_is_compressed:
+            self._start_measurement = True
+            self._disconnecting = True
+            self.status.setText("Starting an uncompressed measurement session…")
+            self._refresh_actions()
+
+    def _connected(
+        self, result: app.Result[app.LiveCamera], *, fast_requested: bool
+    ) -> None:
         if isinstance(result, app.Failure):
             self._camera_error(self._diagnostics(result))
             return
@@ -289,10 +332,18 @@ class CameraDialog(QDialog):
         self._preferences.setValue("camera_device", str(result.value.device))
         self._preferences.setValue("camera_width", self.width_px.value())
         self._preferences.setValue("camera_height", self.height_px.value())
+        if self._embedded:
+            self._preferences.setValue(
+                "camera_fast_preview", self._prefer_fast.isChecked()
+            )
         width, height = result.value.image_size
         save_hint = " · Open a project to save captures" if self._store is None else ""
+        mode = "fast preview only" if result.value.preview_only else "uncompressed"
+        if fast_requested and not result.value.preview_only:
+            mode += " · MJPG unavailable at this size"
+        self._poll.setInterval(10 if result.value.preview_only else 33)
         self.status.setText(
-            f"Live · {width} × {height} px · {result.value.pixel_format} · raw preview{save_hint}"
+            f"Live · {width} × {height} px · {result.value.pixel_format} · {mode}{save_hint}"
         )
         if (
             self._settings_window is not None
@@ -303,6 +354,14 @@ class CameraDialog(QDialog):
 
     @property
     def live_camera(self) -> app.LiveCamera | None:
+        return None if self.preview_is_compressed else self._active_camera
+
+    @property
+    def preview_is_compressed(self) -> bool:
+        return self._active_camera is not None and self._active_camera.preview_only
+
+    @property
+    def _active_camera(self) -> app.LiveCamera | None:
         return None if self._disconnecting or self._exit_requested else self._camera
 
     @property
@@ -315,7 +374,7 @@ class CameraDialog(QDialog):
             self._request_settings_read = True
 
     def _read_controls(self) -> None:
-        camera = self.live_camera
+        camera = self._active_camera
         if camera is not None:
             self._apply_controls.setEnabled(False)
             self._submit(lambda: app.contract_result(camera.setup), self._show_controls)
@@ -375,7 +434,7 @@ class CameraDialog(QDialog):
         self._apply_controls.setEnabled(bool(self._control_fields))
 
     def _write_controls(self) -> None:
-        if self.live_camera is None:
+        if self._active_camera is None:
             return
         changes: dict[str, int] = {}
         for name, (field, before) in self._control_fields.items():
@@ -395,7 +454,7 @@ class CameraDialog(QDialog):
         self, result: app.Result[app.CameraDiagnostics]
     ) -> None:
         if isinstance(result, app.Failure):
-            camera = self.live_camera
+            camera = self._active_camera
             message = self._diagnostics(result)
             self.status.setText(
                 "A camera setting was rejected. Check the current values before verifying the session."
@@ -513,11 +572,14 @@ class CameraDialog(QDialog):
                         "Start the camera to read its controls."
                     )
                     self._apply_controls.setEnabled(False)
+                if self._start_measurement:
+                    self._start_measurement = False
+                    self._open_camera(fast=False)
         elif self._request_settings_read:
             self._request_settings_read = False
             self._read_controls()
         elif self._controls_pending is not None:
-            configured, changes = self.live_camera, self._controls_pending
+            configured, changes = self._active_camera, self._controls_pending
             self._controls_pending = None
             if configured is not None:
                 self._submit(

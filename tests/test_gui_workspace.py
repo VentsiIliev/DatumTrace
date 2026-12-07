@@ -472,3 +472,93 @@ def test_calibration_wizard_uses_board_fields_and_saves_live_views(
         wizard.close()
         worker.close()
         opened.value.close()
+
+
+def test_fast_preview_switches_to_new_uncompressed_session(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from time import monotonic, sleep
+
+    from datumtrace import app
+    from datumtrace.capture import v4l2
+
+    device = Path("/dev/video42")
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("camera_device", str(device))
+    settings.setValue("camera_width", 1280)
+    settings.setValue("camera_height", 720)
+    monkeypatch.setattr("datumtrace.ui.desktop.QSettings", lambda *_args: settings)
+    monkeypatch.setattr(
+        app, "list_camera_devices", lambda: (app.CameraDevice(device, "Test camera"),)
+    )
+    monkeypatch.setattr(v4l2, "_device_path", lambda _: device)
+    monkeypatch.setattr(v4l2, "_controls", lambda _: ())
+
+    class Stream:
+        def __init__(self, fast: bool) -> None:
+            self.fast = fast
+            self.closed = False
+
+        def isOpened(self):
+            return True
+
+        def get_properties(self):
+            return {
+                "width": 1280,
+                "height": 720,
+                "fourcc": int.from_bytes(b"MJPG" if self.fast else b"YUYV", "little"),
+                "backend_name": "V4L2",
+            }
+
+        def capture(self):
+            return np.full((720, 1280), 210, np.uint8)
+
+        def close(self):
+            self.closed = True
+
+    streams = []
+
+    def open_stream(*_args, preview_only=False):
+        if streams:
+            assert streams[-1].closed
+        stream = Stream(preview_only)
+        streams.append(stream)
+        return stream
+
+    monkeypatch.setattr(v4l2, "_OpenCVStream", open_stream)
+    store = ProjectStore.create(tmp_path / "workspace", created_at=datetime.now(UTC))
+    window = MainWindow(store.root, live=True)
+    window.show()
+
+    def until(check):
+        deadline = monotonic() + 5
+        while not check() and monotonic() < deadline:
+            qt_app.processEvents()
+            sleep(0.01)
+        assert check(), panel.status.text()
+
+    panel = window._camera_panel
+    assert panel is not None
+    try:
+        until(
+            lambda: panel.preview_is_compressed and not panel.preview.pixmap().isNull()
+        )
+        assert not window._capture_button.isEnabled()
+        assert panel._active_camera is not None
+        fast_id = panel._active_camera.session_id
+        blocked = app.contract_result(panel._active_camera.capture)
+        assert isinstance(blocked, app.Failure)
+        assert blocked.diagnostics[0].code == "SETUP_NOT_CONFIRMED"
+        assert store.snapshot().revision == 0
+        panel._measurement_button.click()
+        until(window._capture_button.isEnabled)
+        assert panel.live_camera is not None
+        assert panel.live_camera.session_id != fast_id
+        assert [stream.fast for stream in streams] == [True, False]
+        assert settings.value("camera_fast_preview", type=bool)
+        window._capture_button.click()
+        until(lambda: store.snapshot().revision == 1)
+        assert store.snapshot().asset_path("source_path").is_file()
+    finally:
+        window.close()
+        until(lambda: not window.isVisible())
