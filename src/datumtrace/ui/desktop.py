@@ -15,7 +15,7 @@ from pathlib import Path
 from threading import Event
 from typing import TypeVar, cast
 
-from PySide6.QtCore import QSettings, Qt, QTimer  # type: ignore[import-not-found]
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer  # type: ignore[import-not-found]
 from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
 from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QApplication,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -93,6 +94,7 @@ class CalibrationWizard(QDialog):
         *,
         camera_device: Path | None = None,
         camera_size: tuple[int, int] | None = None,
+        live_camera: app.LiveCamera | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("DatumTrace calibration")
@@ -104,6 +106,8 @@ class CalibrationWizard(QDialog):
         self._camera_device = camera_device
         self._camera_size = camera_size
         self._camera: app.Camera | None = None
+        self._live_camera = live_camera
+        self._verified_reference: bytes | None = None
         self._profile: app.WireDocument | None = None
         self._verified_profile: app.WireDocument | None = None
         self._future: Future[app.JobOutcome[object]] | None = None
@@ -347,12 +351,18 @@ class CalibrationWizard(QDialog):
             )
             self._load_setup()
 
-        self._submit(
-            lambda _snapshot, _cancelled: app.diagnose_camera(
-                device, requested_size=size, clock=lambda: datetime.now(UTC)
-            ),
-            finish,
-        )
+        live = self._live_camera
+        if live is not None:
+            self._submit(
+                lambda _snapshot, _cancelled: app.contract_result(live.setup), finish
+            )
+        else:
+            self._submit(
+                lambda _snapshot, _cancelled: app.diagnose_camera(
+                    device, requested_size=size, clock=lambda: datetime.now(UTC)
+                ),
+                finish,
+            )
 
     def _import_camera_setup(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -616,6 +626,7 @@ class CalibrationWizard(QDialog):
                 return
             self._profile = fit.profile
             self._verified_profile = fit.profile
+            self._verified_reference = reference.value.data
             evidence = fit.profile.as_dict()["verification"]
             declared = evidence["reference_mm"]
             measured = evidence["measured_mm"]
@@ -632,7 +643,7 @@ class CalibrationWizard(QDialog):
         self._submit(operation, complete)
 
     def _save_profile(self) -> None:
-        if self._verified_profile is None:
+        if self._verified_profile is None or self._verified_reference is None:
             return
         committed = self._store.commit(
             expected_revision=self._revision,
@@ -645,6 +656,7 @@ class CalibrationWizard(QDialog):
                 "report_path": None,
             },
             review_sha256=None,
+            reference_document=self._verified_reference,
         )
         if isinstance(committed, app.Failure):
             self._status.setText(
@@ -662,7 +674,7 @@ class CalibrationWizard(QDialog):
 class MainWindow(QMainWindow):
     """Project workspace with explicit availability for later workflow actions."""
 
-    def __init__(self, project_path: Path | None = None) -> None:
+    def __init__(self, project_path: Path | None = None, *, live: bool = False) -> None:
         super().__init__()
         self.setWindowTitle("DatumTrace")
         self.resize(1280, 820)
@@ -670,39 +682,64 @@ class MainWindow(QMainWindow):
         self._preferences = QSettings("DatumTrace", "DatumTrace")
         self._store: ProjectStore | None = None
         self._source_pixmap: QPixmap | None = None
+        self._cad_pixmap: QPixmap | None = None
         self._source_frame: app.Frame | None = None
+        self._camera_panel: CameraDialog | None = None
+        self._operation: Callable[[], None] | None = None
+        self._closing = False
+        self._camera_closed = False
+        self._workspace_has_rings = False
+        self._conversion: app.WorkspaceConversion | None = None
+        self._confirmed_session: str | None = None
         self._source_encoded: bytes | None = None
         self._source_name = "Import an image or capture a frame."
         self._status = QLabel(self)
         self._make_workspace()
         if project_path is not None:
             self._open_project(project_path)
+        if live:
+            self._camera_panel = CameraDialog(
+                self._worker,
+                self._store,
+                self._preferences,
+                self._camera_capture_saved,
+                self._edit_work_area,
+                self._live_panel,
+                embedded=True,
+            )
+            self._live_layout.addWidget(self._camera_panel, 1)
+        self._operator_timer = QTimer(self)
+        self._operator_timer.setInterval(50)
+        self._operator_timer.timeout.connect(self._poll_operator)
+        self._operator_timer.start()
 
     def _make_workspace(self) -> None:
         shell = QWidget(self)
         layout = QVBoxLayout(shell)
         top = QHBoxLayout()
-        project_menu = self.menuBar().addMenu("File")
-        project_menu.addAction("Review archived rings…", self._review_archived_rings)
+        file_menu = self.menuBar().addMenu("File")
+        file_menu.addAction("Review archived rings…", self._review_archived_rings)
+        self._setup_menu = self.menuBar().addMenu("Setup")
+        self._setup_menu.addAction("Camera settings…", self._camera_settings)
+        self._setup_menu.addAction("Calibrate…", self._calibrate)
+        self._setup_menu.addAction("Work Area…", self._edit_work_area)
+        self._setup_menu.addAction("Verify camera session…", self._verify_session)
+        self._setup_menu.addAction("Import setup image…", self._import_image)
         self._toolbar_buttons: list[QPushButton] = []
         for label, callback in (
-            ("New project", self._new_project),
-            ("Open project", self._choose_project),
-            ("Import", self._import_image),
             ("Capture", self._capture),
-            ("Work Area", self._edit_work_area),
-            ("Calibrate", self._calibrate),
-            ("Detect", self._not_in_this_issue),
-            ("Optimize", self._not_in_this_issue),
+            ("Convert", self._convert),
             ("Export…", self._export),
         ):
             button = QPushButton(label, shell)
             button.clicked.connect(callback)
+            button.setEnabled(False)
             top.addWidget(button)
             self._toolbar_buttons.append(button)
-        self._export_button = self._toolbar_buttons[-1]
-        self._export_button.setEnabled(False)
-        self._export_button.setToolTip("A current measured rings result is required.")
+        self._capture_button, self._convert_button, self._export_button = (
+            self._toolbar_buttons
+        )
+        top.addStretch()
         self._theme_button = QPushButton("Dark theme", shell)
         self._theme_button.setCheckable(True)
         self._theme_button.setChecked(
@@ -712,70 +749,32 @@ class MainWindow(QMainWindow):
         top.addWidget(self._theme_button)
         layout.addLayout(top)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal, shell)
-        self._splitter = splitter
-        controls = QWidget(splitter)
-        control_layout = QVBoxLayout(controls)
-        control_layout.addWidget(QLabel("<h3>Project</h3>", controls))
-        self._project_label = QLabel("No project open", controls)
-        self._project_label.setWordWrap(True)
-        control_layout.addWidget(self._project_label)
-        control_layout.addWidget(QLabel("<h3>Detection settings</h3>", controls))
-        self._detection_summary = QLabel(
-            "Threshold: Auto\nPolarity: Dark on light\nWork Area: Not selected\nFlat field: Off",
-            controls,
-        )
-        self._detection_summary.setWordWrap(True)
-        control_layout.addWidget(self._detection_summary)
-        control_layout.addWidget(
-            QLabel("<h3>Reconstruction</h3>Tolerance: 0.10 mm<br>Target: CAD", controls)
-        )
-        control_layout.addWidget(
-            QLabel("<h3>Ring inspector</h3>No measured rings.", controls)
-        )
-        self._mask_toggle = QCheckBox("Show mask", controls)
-        self._contour_toggle = QCheckBox("Show contours", controls)
-        self._mask_toggle.setEnabled(False)
-        self._contour_toggle.setEnabled(False)
-        control_layout.addWidget(self._mask_toggle)
-        control_layout.addWidget(self._contour_toggle)
-        control_layout.addStretch(1)
-
-        source_panel = QWidget(splitter)
+        self._splitter = QSplitter(Qt.Orientation.Horizontal, shell)
+        self._live_panel = QWidget(self._splitter)
+        self._live_layout = QVBoxLayout(self._live_panel)
+        self._live_layout.addWidget(QLabel("<b>Live camera</b>", self._live_panel))
+        source_panel = QWidget(self._splitter)
         source_layout = QVBoxLayout(source_panel)
-        source_layout.addWidget(QLabel("<b>Source</b> · raw px", source_panel))
-        self._source_view = QLabel("Import an image or capture a frame.", source_panel)
-        self._source_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._source_view.setMinimumWidth(320)
-        self._source_view.setStyleSheet(
-            "background: #e2e9ec; color: #233740; padding: 12px"
-        )
+        source_layout.addWidget(QLabel("<b>Captured image</b>", source_panel))
+        self._source_view = QLabel("Capture a frame to convert it.", source_panel)
         source_layout.addWidget(self._source_view, 1)
-        source_layout.addWidget(QLabel("Mask · Contours", source_panel))
-
-        cad_panel = QWidget(splitter)
+        cad_panel = QWidget(self._splitter)
         cad_layout = QVBoxLayout(cad_panel)
-        cad_layout.addWidget(QLabel("<b>CAD</b> · measured and fit · mm", cad_panel))
-        self._cad_view = QLabel(
-            "Verify calibration to measure.\nY ↑ · X → · mm", cad_panel
-        )
-        self._cad_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._cad_view.setMinimumWidth(300)
-        self._cad_view.setStyleSheet(
-            "background: #f1f4f5; color: #465d68; padding: 12px"
-        )
+        cad_layout.addWidget(QLabel("<b>DXF preview</b> · mm", cad_panel))
+        self._cad_view = QLabel("Convert a capture to preview the DXF.", cad_panel)
         cad_layout.addWidget(self._cad_view, 1)
-        cad_layout.addWidget(QLabel("No current measured geometry", cad_panel))
-        splitter.addWidget(controls)
-        splitter.addWidget(source_panel)
-        splitter.addWidget(cad_panel)
-        splitter.setSizes([264, 560, 456])
-        saved_sizes = self._preferences.value("splitter_sizes")
+        for view in (self._source_view, self._cad_view):
+            view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            view.setMinimumWidth(255)
+            view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+            view.setWordWrap(True)
+        self._splitter.setSizes([460, 385, 385])
+        saved_sizes = self._preferences.value("operator_splitter_sizes")
         if isinstance(saved_sizes, list) and len(saved_sizes) == 3:
-            splitter.setSizes([int(size) for size in saved_sizes])
-        layout.addWidget(splitter, 1)
-        self._status.setText("No project · no source image")
-        self._status.setStyleSheet("padding: 8px; background: #edf1f3")
+            self._splitter.setSizes([int(size) for size in saved_sizes])
+        layout.addWidget(self._splitter, 1)
+        self._status.setText("Choose a camera in Setup to begin.")
+        self._status.setWordWrap(True)
         layout.addWidget(self._status)
         self.setCentralWidget(shell)
         self._apply_theme(self._theme_button.isChecked())
@@ -807,22 +806,6 @@ class MainWindow(QMainWindow):
                 "background: #f1f4f5; color: #465d68; padding: 12px"
             )
             self._status.setStyleSheet("padding: 8px; background: #edf1f3")
-
-    def _new_project(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Create project in a new folder")
-        if not path:
-            return
-        try:
-            self._store = ProjectStore.create(Path(path), created_at=datetime.now(UTC))
-            self._reset_project_worker()
-            self._refresh_project()
-        except (OSError, ValueError) as error:
-            QMessageBox.critical(self, "Could not create project", str(error))
-
-    def _choose_project(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Open DatumTrace project folder")
-        if path:
-            self._open_project(Path(path))
 
     def _open_project(self, path: Path) -> None:
         try:
@@ -856,56 +839,43 @@ class MainWindow(QMainWindow):
         self._source_view.setText(self._source_name)
 
     def _refresh_project(self) -> None:
-        if self._store is None:
-            return
-        snapshot = self._store.snapshot()
-        self._project_label.setText(
-            f"{self._store.root.name}<br>Revision {snapshot.revision}"
-        )
-        self._status.setText(
-            f"Project {self._store.root} · revision {snapshot.revision}"
-        )
-        available = snapshot.asset_path("rings_path") is not None
-        reason = "A current measured rings result is required."
-        work_area_path = snapshot.asset_path("work_area_path")
-        if work_area_path is None:
-            self._detection_summary.setText(
-                "Threshold: Auto\nPolarity: Dark on light\n"
-                "Work Area: Not selected\nFlat field: Off"
-            )
-        else:
-            try:
-                area = app.WorkArea.from_document(
-                    read_document(Slot.WORK_AREA, work_area_path)
-                )
-                state = (
-                    "Unbound draft/reset · metric detection blocked"
-                    if area.imaging_signature is None or area.pose_id is None
-                    else "Explicit full-frame reset"
-                    if not area.enabled
-                    else "Saved selection · compatibility checked at detection"
-                )
-                if area.imaging_signature is None or area.pose_id is None:
-                    available = False
-                    reason = "Reconfirm the saved Work Area or reset to full frame."
-                self._detection_summary.setText(
-                    "Threshold: Auto\nPolarity: Dark on light\n"
-                    f"Work Area: {state}\n"
-                    f"Bounds: {area.image_size[0]} × {area.image_size[1]} px · "
-                    f"margin {area.boundary_margin_px} px\nFlat field: Off"
-                )
-            except (OSError, ValueError, app.ContractError) as error:
-                available = False
-                reason = "Repair or replace the saved Work Area."
-                self._detection_summary.setText(
-                    f"Work Area: Invalid saved selection · {error}"
-                )
+        self._workspace_has_rings = False
+        if self._store is not None:
+            snapshot = self._store.snapshot()
+            self._workspace_has_rings = snapshot.asset_path("rings_path") is not None
+        if not self._workspace_has_rings:
+            self._conversion = None
+            self._cad_pixmap = None
+            self._cad_view.setText("Convert a capture to preview the DXF.")
+        self._refresh_actions()
 
-        self._export_button.setEnabled(available)
-        self._export_button.setToolTip("" if available else reason)
+    def _refresh_actions(self) -> None:
+        camera = self._camera_panel
+        busy = self._operation is not None or self._closing
+        available = (
+            not busy and camera is not None and camera.capture_button.isEnabled()
+        )
+        self._capture_button.setEnabled(available)
+        self._convert_button.setEnabled(available and self._source_frame is not None)
+        self._export_button.setEnabled(
+            not busy
+            and self._workspace_has_rings
+            and (self._conversion is not None or camera is None)
+            and (
+                self._conversion is None
+                or not self._conversion.review.publication_blocks
+            )
+            and (camera is None or not camera.capture_pending)
+        )
+        self._setup_menu.setEnabled(
+            not busy and (camera is None or not camera.capture_pending)
+        )
 
     def _export(self) -> None:
         if self._store is None:
+            return
+        if self._camera_panel is not None:
+            self._save_operator_dxf()
             return
         snapshot = self._store.snapshot()
         source = snapshot.asset_path("rings_path")
@@ -918,6 +888,36 @@ class MainWindow(QMainWindow):
             ExportDialog(
                 source, self._worker, self, store=self._store, snapshot=snapshot
             )
+        )
+
+    def _save_operator_dxf(self) -> None:
+        store, conversion = self._store, self._conversion
+        if store is None or conversion is None or not self._export_button.isEnabled():
+            return
+        target, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export reviewed DXF",
+            "part.dxf",
+            "DXF (*.dxf)",
+            options=QFileDialog.Option.DontConfirmOverwrite,
+        )
+        if not target:
+            return
+        path = Path(target)
+        if not path.suffix:
+            path = path.with_suffix(".dxf")
+        overwrite = path.exists()
+        if (
+            overwrite
+            and QMessageBox.question(self, "Replace DXF?", f"Replace {path}?")
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        self._start_operation(
+            lambda: app.publish_workspace_conversion(
+                store, conversion, path, overwrite=overwrite
+            ),
+            lambda saved, _details: self._status.setText(f"Exported {saved}"),
         )
 
     def _review_archived_rings(self) -> None:
@@ -941,8 +941,8 @@ class MainWindow(QMainWindow):
         if self._store is None:
             QMessageBox.information(
                 self,
-                "Open a project",
-                "Create or open a project before importing an image.",
+                "Workspace unavailable",
+                "Restart DatumTrace after restoring access to its local workspace.",
             )
             return
         path, _ = QFileDialog.getOpenFileName(
@@ -1000,32 +1000,149 @@ class MainWindow(QMainWindow):
             )
         )
         self._source_view.setToolTip(self._source_name)
-        self._status.setText(
-            f"{self._source_name} · original image preserved in project"
-        )
+        self._status.setText(f"{self._source_name} · original image saved")
+
+    def _render_images(self) -> None:
+        for view, pixmap in (
+            (self._source_view, self._source_pixmap),
+            (self._cad_view, self._cad_pixmap),
+        ):
+            if pixmap is not None:
+                view.setPixmap(
+                    pixmap.scaled(
+                        view.size(),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
 
     def resizeEvent(self, event: object) -> None:
         super().resizeEvent(event)  # type: ignore[arg-type]
-        if self._source_pixmap is not None:
-            self._source_view.setPixmap(
-                self._source_pixmap.scaled(
-                    self._source_view.size(),
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
+        self._render_images()
+
+    def _camera_settings(self) -> None:
+        if self._camera_panel is not None:
+            self._camera_panel.open_settings()
 
     def _capture(self) -> None:
-        dialog = CameraDialog(
-            self._worker,
-            self._store,
-            self._preferences,
-            self._camera_capture_saved,
-            self._edit_work_area,
-            self,
+        if self._camera_panel is not None:
+            self._camera_panel.capture_button.click()
+            self._refresh_actions()
+
+    def _start_operation(
+        self,
+        operation: Callable[[], app.Result[T]],
+        receive: Callable[[T, tuple[app.Diagnostic, ...]], None],
+    ) -> None:
+        self._status.setText("Working…")
+        pending = self._worker.submit_explicit(
+            None, lambda _input, _cancelled: operation(), revision=self._worker.revision
         )
-        dialog.exec()
-        dialog.deleteLater()
+
+        def complete() -> None:
+            if not pending.done():
+                return
+            self._operation = None
+            try:
+                outcome = pending.result()
+                if outcome.status != "completed" or outcome.value is None:
+                    self._status.setText(
+                        "The setup changed. Try again with the current capture."
+                    )
+                elif isinstance(outcome.value, app.Failure):
+                    self._status.setText(
+                        " · ".join(
+                            f"{item.code}: {item.message}"
+                            for item in outcome.value.diagnostics
+                        )
+                    )
+                else:
+                    receive(outcome.value.value, outcome.value.diagnostics)
+            except Exception as error:  # noqa: BLE001 - display unexpected worker failures.
+                self._status.setText(f"Operation failed: {error}")
+            self._refresh_actions()
+
+        self._operation = complete
+        self._refresh_actions()
+
+    def _poll_operator(self) -> None:
+        if self._operation is not None:
+            self._operation()
+        self._refresh_actions()
+
+    def _verify_session(self) -> None:
+        store, panel = self._store, self._camera_panel
+        camera = None if panel is None else panel.live_camera
+        if store is None or camera is None or self._source_frame is None:
+            self._status.setText(
+                "Place and capture the reference rectangle before verifying the session."
+            )
+            return
+        if (
+            QMessageBox.question(
+                self,
+                "Verify camera session",
+                "Is the last capture the calibration reference, with the same fixed setup and any unreadable controls held fixed?",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        session_id = camera.session_id
+        snapshot = store.snapshot()
+
+        def finished(
+            updated: app.ProjectSnapshot, details: tuple[app.Diagnostic, ...]
+        ) -> None:
+            self._worker.advance_revision(updated.revision)
+            self._refresh_project()
+            self._confirmed_session = None if details else session_id
+            self._status.setText(
+                " · ".join(item.message for item in details)
+                if details
+                else "Session verified. Remove the reference and capture the part."
+            )
+
+        self._start_operation(
+            lambda: app.verify_workspace_session(
+                store, snapshot, session_id=session_id, fixed_controls_confirmed=True
+            ),
+            finished,
+        )
+
+    def _convert(self) -> None:
+        store, panel = self._store, self._camera_panel
+        camera = None if panel is None else panel.live_camera
+        if store is None or camera is None:
+            return
+        snapshot = store.snapshot()
+        session_id = camera.session_id
+        confirmed = self._confirmed_session == session_id
+
+        def finished(
+            conversion: app.WorkspaceConversion, details: tuple[app.Diagnostic, ...]
+        ) -> None:
+            self._worker.advance_revision(conversion.snapshot.revision)
+            self._conversion = conversion
+            self._refresh_project()
+            self._cad_pixmap = QPixmap.fromImage(
+                QImage.fromData(conversion.review.overlay_png)
+            )
+            self._render_images()
+            self._status.setText(
+                "DXF preview ready. Choose Export to review and save."
+                if not details
+                else " · ".join(item.message for item in details)
+            )
+
+        self._start_operation(
+            lambda: app.convert_workspace_capture(
+                store,
+                snapshot,
+                session_id=session_id,
+                fixed_controls_confirmed=confirmed,
+            ),
+            finished,
+        )
 
     def _camera_capture_saved(
         self, snapshot: app.ProjectSnapshot, source: app.SourceCapture
@@ -1043,7 +1160,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Load a source image",
-                "Create or open a project and import a source image before editing its Work Area.",
+                "Capture or import an image before editing its Work Area.",
             )
             return
         snapshot = self._store.snapshot()
@@ -1071,10 +1188,16 @@ class MainWindow(QMainWindow):
         binding: tuple[app.Digest, str] | None = None
         image_is_undistorted = False
         profile_path = snapshot.asset_path("profile_path")
-        # A raw camera acquisition has no verified setup record in this workflow.
-        if profile_path is not None and self._source_frame.source_kind != "camera":
+        if profile_path is not None:
             try:
                 profile = read_document(Slot.CALIBRATION, profile_path)
+                profile_values = profile.as_dict()
+                if (
+                    self._source_frame.source_kind == "camera"
+                    and self._source_frame.source_id
+                    != profile_values["camera"]["source_id"]
+                ):
+                    raise ValueError("The capture comes from another camera.")
                 preview = app.undistorted_preview(self._source_frame, profile)
                 if isinstance(preview, app.Ok):
                     pixels = preview.value.gray8
@@ -1088,7 +1211,6 @@ class MainWindow(QMainWindow):
                         QImage.Format.Format_Grayscale8,
                     ).copy()
                     image_is_undistorted = True
-                    profile_values = profile.as_dict()
                     plane = profile_values["plane"]
                     verification = profile_values["verification"]
                     if (
@@ -1181,19 +1303,25 @@ class MainWindow(QMainWindow):
         self._worker.advance_revision(committed.value.revision)
         self._refresh_project()
         self._status.setText(
-            f"Raw Work Area draft committed in revision {committed.value.revision}. "
-            "Setup compatibility remains unconfirmed, so metric detection must wait."
+            "Work Area saved for the verified setup."
+            if area.imaging_signature is not None
+            else "Work Area draft saved. Confirm its compatibility after calibration to enable conversion."
         )
 
     def _calibrate(self) -> None:
         if self._store is None:
             QMessageBox.information(
-                self, "Open a project", "Create or open a project before calibration."
+                self,
+                "Workspace unavailable",
+                "Restart DatumTrace after restoring access to its local workspace.",
             )
             return
         frame = self._source_frame
+        live = None if self._camera_panel is None else self._camera_panel.live_camera
         size: tuple[int, int] | None
-        if frame is not None and frame.source_kind == "camera":
+        if live is not None:
+            path, size = str(live.device), live.image_size
+        elif frame is not None and frame.source_kind == "camera":
             path, size = frame.source_id, frame.image_size
         else:
             path = str(self._preferences.value("camera_device", ""))
@@ -1207,27 +1335,53 @@ class MainWindow(QMainWindow):
             self,
             camera_device=Path(path) if path else None,
             camera_size=size,
+            live_camera=live,
         )
         if wizard.exec() == QDialog.DialogCode.Accepted:
             self._refresh_project()
 
-    def _not_in_this_issue(self) -> None:
-        QMessageBox.information(
-            self,
-            "Workflow stage",
-            "This action is presented in the workspace and is implemented by a later DatumTrace work package.",
-        )
-
     def closeEvent(self, event: object) -> None:
-        self._preferences.setValue("splitter_sizes", self._splitter.sizes())
+        if self._camera_panel is not None and not self._camera_closed:
+            event.ignore()  # type: ignore[attr-defined]
+            if not self._closing:
+                self._closing = True
+                self._refresh_actions()
+                self._camera_panel.shutdown(self._finish_close)
+            return
+        self._operator_timer.stop()
+        self._preferences.setValue("operator_splitter_sizes", self._splitter.sizes())
         self._worker.close(wait=True)
         super().closeEvent(event)  # type: ignore[arg-type]
+
+    def _finish_close(self) -> None:
+        self._camera_closed = True
+        self.close()
 
 
 def run_desktop(project: Path | None = None) -> int:
     """Launch the optional desktop application."""
     application = QApplication.instance() or QApplication([])
-    window = MainWindow(project)
+    if project is None:
+        project = (
+            Path(
+                QStandardPaths.writableLocation(
+                    QStandardPaths.StandardLocation.GenericDataLocation
+                )
+            )
+            / "datumtrace"
+            / "workspace"
+        )
+        if not (project / "manifest.json").exists():
+            try:
+                app.ProjectStore.create(project, created_at=datetime.now(UTC))
+            except FileExistsError:
+                pass  # Another instance created the default workspace.
+            except (OSError, ValueError, app.ContractError) as error:
+                QMessageBox.critical(
+                    None, "Could not initialize DatumTrace", str(error)
+                )
+                return 1
+    window = MainWindow(project, live=True)
     window.show()
     return application.exec()
 

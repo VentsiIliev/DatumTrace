@@ -20,7 +20,11 @@ jobs:
       - name: Install GUI test dependencies
         run: python -m pip install ".[dev,gui,gui-test]"
       - name: Verify the optional desktop workspace
-        run: python -m pytest -q tests/test_gui_workspace.py tests/test_gui_work_area.py tests/test_gui_export.py
+        run: |
+          for suite in tests/test_gui_workspace.py tests/test_gui_work_area.py tests/test_gui_export.py; do
+            python -m pytest -q "$suite"
+          done
+          python -m pytest -q tests/test_reference_verification.py -k desktop_operator
 
   verify:
     runs-on: ubuntu-latest

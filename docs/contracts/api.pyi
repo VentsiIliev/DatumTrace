@@ -107,6 +107,7 @@ class ProjectSnapshot:
     manifest: WireDocument
     def asset_path(self, field: str) -> Path | None: ...
     def camera_metadata_path(self) -> Path | None: ...
+    def reference_path(self) -> Path | None: ...
 
 @dataclass(frozen=True, slots=True)
 class RevisionGuard:
@@ -128,6 +129,7 @@ class ProjectStore:
         assets: dict[str, bytes | None] | None = None,
         review_sha256: str | None = None,
         camera_metadata: bytes | None = None,
+        reference_document: bytes | None = None,
     ) -> Result[ProjectSnapshot]: ...
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +230,8 @@ class LiveCamera:
     pixel_format: str | None
     session_id: str
     def preview(self) -> CameraPreview: ...
+    def setup(self) -> CameraDiagnostics: ...
+    def set_controls(self, changes: Mapping[str, int]) -> CameraDiagnostics: ...
     def close(self) -> None: ...
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +243,31 @@ class CameraControls:
     gain: float | None
     white_balance: float | None
     white_balance_auto: bool | None
+
+@dataclass(frozen=True, slots=True)
+class ControlReadback:
+    name: str
+    id: int
+    kind: str
+    minimum: int | None
+    maximum: int | None
+    step: int | None
+    default: int | None
+    value: int | None
+    flags: tuple[str, ...]
+
+@dataclass(frozen=True, slots=True)
+class CameraDiagnostics:
+    device: str
+    devices: tuple[str, ...]
+    requested_size: Size | None
+    image_size: Size
+    pixel_format: str | None
+    controls: tuple[ControlReadback, ...]
+    camera_controls: CameraControls
+    capture: SourceCapture | None
+
+def control_editable(control: ControlReadback) -> bool: ...
 
 @dataclass(frozen=True, slots=True)
 class Camera:
@@ -649,6 +678,33 @@ def save_live_capture(
     camera: LiveCamera, store: ProjectStore, *, revision: int
 ) -> Result[tuple[ProjectSnapshot, SourceCapture]]: ...
 def load_project_source(snapshot: ProjectSnapshot) -> Result[SourceCapture | None]: ...
+def verify_workspace_session(
+    store: ProjectStore,
+    snapshot: ProjectSnapshot,
+    *,
+    session_id: str,
+    fixed_controls_confirmed: bool,
+) -> Result[ProjectSnapshot]: ...
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceConversion:
+    snapshot: ProjectSnapshot
+    review: BaselineReview
+
+def convert_workspace_capture(
+    store: ProjectStore,
+    snapshot: ProjectSnapshot,
+    *,
+    session_id: str,
+    fixed_controls_confirmed: bool,
+) -> Result[WorkspaceConversion]: ...
+def publish_workspace_conversion(
+    store: ProjectStore,
+    conversion: WorkspaceConversion,
+    path: Path,
+    *,
+    overwrite: bool,
+) -> Result[Path]: ...
 def attest_file_capture(
     frame: Frame,
     profile: CalibrationProfile,

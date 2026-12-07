@@ -40,13 +40,9 @@ def test_workspace_and_calibration_wizard_start_blocked_until_verified(
     wizard = CalibrationWizard(store, worker, revision=0, parent=window)
     try:
         assert window.windowTitle() == "DatumTrace"
-        assert [button.text() for button in window._toolbar_buttons][2:] == [
-            "Import",
+        assert [button.text() for button in window._toolbar_buttons] == [
             "Capture",
-            "Work Area",
-            "Calibrate",
-            "Detect",
-            "Optimize",
+            "Convert",
             "Export…",
         ]
         assert CalibrationWizard.stage_names == (

@@ -126,28 +126,13 @@ def attest_file_capture(
     )
 
 
-def issue_camera_capture(
+def check_camera_configuration(
     frame: Frame,
     profile: WireDocument,
-    *,
     live_camera: Camera,
-    session_id: str,
-    pose_id: str,
+    *,
     fixed_controls_confirmed: bool,
-    now: datetime,
-) -> CaptureRecord:
-    _require_frame(frame, "camera")
-    now = _require_timestamp(now, "now")
-    if frame.captured_at is None:
-        raise ContractError(
-            diagnostic(
-                "SETUP_NOT_CONFIRMED",
-                "capture",
-                "The actual acquisition time is missing.",
-                pointer="/captured_at",
-            )
-        )
-    captured_at = _require_timestamp(frame.captured_at, "captured_at")
+) -> None:
     live_controls = asdict(live_camera.controls)
     for key, value in live_controls.items():
         valid = value is None or (
@@ -188,11 +173,14 @@ def issue_camera_capture(
             )
         )
 
-    values = _profile_values(profile)
+    values = profile.as_dict()
     stored = values["camera"]
     fields = {
         "/source_id": live_camera.source_id == frame.source_id,
-        "/image_size": live_camera.image_size == frame.image_size,
+        "/image_size": live_camera.image_size
+        == frame.image_size
+        == tuple(stored["image_size"]),
+        "/camera/source_id": frame.source_id == stored["source_id"],
         "/camera/undistortion": live_camera.undistortion == stored["undistortion"],
     }
     fields.update(
@@ -207,6 +195,34 @@ def issue_camera_capture(
             raise ContractError(
                 diagnostic("STALE_CALIBRATION", "calibration", pointer=pointer)
             )
+
+
+def issue_camera_capture(
+    frame: Frame,
+    profile: WireDocument,
+    *,
+    live_camera: Camera,
+    session_id: str,
+    pose_id: str,
+    fixed_controls_confirmed: bool,
+    now: datetime,
+) -> CaptureRecord:
+    _require_frame(frame, "camera")
+    now = _require_timestamp(now, "now")
+    if frame.captured_at is None:
+        raise ContractError(
+            diagnostic(
+                "SETUP_NOT_CONFIRMED",
+                "capture",
+                "The actual acquisition time is missing.",
+                pointer="/captured_at",
+            )
+        )
+    captured_at = _require_timestamp(frame.captured_at, "captured_at")
+    values = _profile_values(profile)
+    check_camera_configuration(
+        frame, profile, live_camera, fixed_controls_confirmed=fixed_controls_confirmed
+    )
     return _record(
         frame,
         profile,

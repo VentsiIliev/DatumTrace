@@ -3,8 +3,8 @@
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -27,6 +27,7 @@ from datumtrace.capture.v4l2 import (
     CameraStream,
     ControlReadback,
     LiveCamera,
+    control_editable,
     inspect_camera,
     list_camera_devices,
 )
@@ -190,6 +191,7 @@ __all__ = [
     "WireDocument",
     "WorkArea",
     "WorkAreaRaster",
+    "WorkspaceConversion",
     "analyze_pixels",
     "attest_file_capture",
     "boundary_contact",
@@ -202,6 +204,8 @@ __all__ = [
     "check_capture_evidence",
     "check_work_area_binding",
     "contract_result",
+    "control_editable",
+    "convert_workspace_capture",
     "decode_contract",
     "detect",
     "diagnose_camera",
@@ -222,6 +226,7 @@ __all__ = [
     "protect_export_paths",
     "publish_accuracy",
     "publish_baseline",
+    "publish_workspace_conversion",
     "rasterize_work_area",
     "raw_preview_stats",
     "read_frame",
@@ -234,6 +239,7 @@ __all__ = [
     "strict_json",
     "undistorted_preview",
     "verify_reference",
+    "verify_workspace_session",
     "write_baseline_dxf",
     "write_geometry_dxf",
 ]
@@ -816,10 +822,13 @@ def open_live_camera(
 def save_live_capture(
     camera: LiveCamera, store: ProjectStore, *, revision: int
 ) -> Result[tuple[ProjectSnapshot, SourceCapture]]:
-    result = contract_result(camera.capture)
+    def acquire() -> tuple[CameraDiagnostics, SourceCapture]:
+        return camera.setup(), camera.capture()
+
+    result = contract_result(acquire)
     if isinstance(result, Failure):
         return result
-    source = result.value
+    setup, source = result.value
     frame = source.frame
     assert frame.captured_at is not None
     metadata = canonical_bytes(
@@ -830,6 +839,7 @@ def save_live_capture(
             "image_size": list(frame.image_size),
             "image_sha256": frame.image_sha256,
             "pixel_format": camera.pixel_format,
+            "controls": asdict(setup.camera_controls),
         }
     )
     committed = store.commit(
@@ -893,6 +903,251 @@ def load_project_source(snapshot: ProjectSnapshot) -> Result[SourceCapture | Non
         )
 
     return contract_result(load)
+
+
+def _workspace_camera_inputs(
+    snapshot: ProjectSnapshot, session_id: str
+) -> tuple[Frame, Camera, WireDocument]:
+    profile_path = snapshot.asset_path("profile_path")
+    if profile_path is None:
+        raise ContractError(
+            diagnostic(
+                "STALE_CALIBRATION", "calibration", "Finish calibration in Setup first."
+            )
+        )
+    metadata_path = snapshot.camera_metadata_path()
+    source = load_project_source(snapshot)
+    if isinstance(source, Failure):
+        raise ContractError(source.diagnostics[0])
+    if source.value is None or metadata_path is None:
+        raise ContractError(
+            diagnostic(
+                "SETUP_NOT_CONFIRMED",
+                "capture",
+                "Capture a new image from the live camera.",
+            )
+        )
+    frame = source.value.frame
+    try:
+        metadata = strict_json(metadata_path.read_bytes())
+        if metadata["session_id"] != session_id:
+            raise ContractError(
+                diagnostic(
+                    "STALE_CALIBRATION",
+                    "calibration",
+                    "Capture a new image in the current camera session.",
+                )
+            )
+        controls = CameraControls(**metadata["controls"])
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ContractError(
+            diagnostic(
+                "ARTIFACT_MISMATCH",
+                "project",
+                "Camera controls for this capture are unavailable. Capture again.",
+            )
+        ) from error
+    return (
+        frame,
+        Camera(frame.source_id, frame.image_size, controls, "same_k_bilinear_v1"),
+        read_document(Slot.CALIBRATION, profile_path),
+    )
+
+
+def verify_workspace_session(
+    store: ProjectStore,
+    snapshot: ProjectSnapshot,
+    *,
+    session_id: str,
+    fixed_controls_confirmed: bool,
+) -> Result[ProjectSnapshot]:
+    """Verify a new live session using the captured reference and stored definition."""
+
+    def verify() -> tuple[CalibrationResult, WireDocument]:
+        frame, camera, profile = _workspace_camera_inputs(snapshot, session_id)
+        reference_path = snapshot.reference_path()
+        if reference_path is None:
+            raise ContractError(
+                diagnostic(
+                    "INPUT_NOT_FOUND",
+                    "calibration",
+                    "Save the reference definition through the calibration wizard first.",
+                )
+            )
+        reference_doc = read_document(Slot.REFERENCE, reference_path)
+        previous = profile.as_dict()["verification"]
+        if previous is None or previous["reference_sha256"] != reference_doc.digest:
+            raise ContractError(
+                diagnostic(
+                    "ARTIFACT_MISMATCH",
+                    "calibration",
+                    "The saved reference does not match the calibration.",
+                )
+            )
+        values = reference_doc.as_dict()
+        values.pop("schema")
+        issuance.check_camera_configuration(
+            frame, profile, camera, fixed_controls_confirmed=fixed_controls_confirmed
+        )
+        fit = verify_reference(
+            frame,
+            profile,
+            Reference(**values),
+            session_id=session_id,
+            verified_at=datetime.now(UTC),
+        )
+        return fit, reference_doc
+
+    prepared = contract_result(verify)
+    if isinstance(prepared, Failure):
+        return prepared
+    fit, reference_doc = prepared.value
+    if fit.profile is None:
+        return Failure(fit.diagnostics)
+    committed = store.commit(
+        expected_revision=snapshot.revision,
+        assets={
+            "profile_path": fit.profile.data,
+            "capture_path": None,
+            "rings_path": None,
+            "report_path": None,
+        },
+        reference_document=reference_doc.data,
+    )
+    if isinstance(committed, Failure):
+        return committed
+    return Ok(committed.value, fit.diagnostics)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkspaceConversion:
+    snapshot: ProjectSnapshot
+    review: BaselineReview
+
+
+def publish_workspace_conversion(
+    store: ProjectStore, conversion: WorkspaceConversion, path: Path, *, overwrite: bool
+) -> Result[Path]:
+    """Publish the displayed candidate after the operator chooses a destination."""
+    snapshot = conversion.snapshot
+    prepared = load_project_review(snapshot)
+    if isinstance(prepared, Failure):
+        return prepared
+    rings, settings = prepared.value
+    source = snapshot.asset_path("rings_path")
+    assert source is not None
+    protected = contract_result(
+        lambda: protect_export_paths((path,), source=source, project=snapshot)
+    )
+    if isinstance(protected, Failure):
+        return protected
+    details = publish_baseline(
+        rings,
+        conversion.review,
+        settings=reconstruction_settings(settings),
+        expected_holes=settings.expected_holes,
+        out_path=path,
+        report_path=None,
+        report_data=None,
+        reviewed_sha256=conversion.review.review_sha256,
+        overwrite=overwrite,
+        allow_unverified=False,
+        revision_guard=store.revision_guard(snapshot.revision),
+    )
+    return Failure(details) if details else Ok(path)
+
+
+def convert_workspace_capture(
+    store: ProjectStore,
+    snapshot: ProjectSnapshot,
+    *,
+    session_id: str,
+    fixed_controls_confirmed: bool,
+) -> Result[WorkspaceConversion]:
+    """Detect, reconstruct and audit the current camera capture before review."""
+
+    def prepare() -> tuple[WireDocument, BaselineReview]:
+        frame, camera, profile = _workspace_camera_inputs(snapshot, session_id)
+        values = profile.as_dict()
+        verification, plane = values["verification"], values["plane"]
+        if (
+            verification is None
+            or plane is None
+            or verification["session_id"] != session_id
+            or verification["status"] != "passed"
+        ):
+            raise ContractError(
+                diagnostic(
+                    "STALE_CALIBRATION",
+                    "calibration",
+                    "Capture the reference and verify this camera session in Setup first.",
+                )
+            )
+        capture = issuance.issue_camera_capture(
+            frame,
+            profile,
+            live_camera=camera,
+            session_id=session_id,
+            pose_id=plane["pose_id"],
+            fixed_controls_confirmed=fixed_controls_confirmed,
+            now=datetime.now(UTC),
+        )
+        settings_path = snapshot.asset_path("settings_path")
+        settings = (
+            resolve_cli_settings()
+            if settings_path is None
+            else load_project_settings(settings_path, snapshot.root)
+        )
+        if settings.flat_field_path is not None or settings.flatten:
+            raise ContractError(
+                diagnostic(
+                    "STALE_FLAT_FIELD",
+                    "vision",
+                    "The operator workflow requires settings without a flat-field file.",
+                )
+            )
+        area_path = snapshot.asset_path("work_area_path")
+        if area_path != settings.work_area_path:
+            raise ContractError(diagnostic("STALE_WORK_AREA", "project"))
+        area = resolve_work_area(
+            image_size=frame.image_size,
+            imaging_signature=capture.imaging_signature,
+            pose_id=capture.pose_id,
+            stored_path=area_path,
+        )
+        detected = detect(
+            frame,
+            profile,
+            DetectionSettings(settings.threshold, settings.polarity, False),
+            capture=capture,
+            work_area=area,
+        )
+        if detected.rings is None:
+            raise ContractError(detected.diagnostics[0])
+        rings = detected.rings.to_document()
+        review = _preview_baseline(
+            rings,
+            reconstruction_settings(settings),
+            expected_holes=settings.expected_holes,
+            allow_unverified=False,
+            report_requested=False,
+        )
+        return rings, review
+
+    prepared = contract_result(prepare)
+    if isinstance(prepared, Failure):
+        return prepared
+    rings, review = prepared.value
+    committed = store.commit(
+        expected_revision=snapshot.revision,
+        assets={
+            "rings_path": rings.data,
+            "report_path": None,
+        },
+    )
+    if isinstance(committed, Failure):
+        return committed
+    return Ok(WorkspaceConversion(committed.value, review), review.publication_blocks)
 
 
 def calibrate_intrinsics(

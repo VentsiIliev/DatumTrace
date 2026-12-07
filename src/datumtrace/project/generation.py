@@ -55,6 +55,15 @@ class ProjectSnapshot:
             self.root, str(PurePosixPath(value).with_name("camera.json"))
         )
 
+    def reference_path(self) -> Path | None:
+        profile = self.asset_path("profile_path")
+        if profile is None:
+            return None
+        path = _confined_path(
+            self.root, str(profile.with_name("reference.json").relative_to(self.root))
+        )
+        return path if path.is_file() else None
+
 
 @dataclass(frozen=True, slots=True)
 class RevisionGuard:
@@ -157,11 +166,14 @@ class ProjectStore:
         assets: Mapping[str, bytes | None] | None = None,
         review_sha256: str | None = None,
         camera_metadata: bytes | None = None,
+        reference_document: bytes | None = None,
     ) -> Result[ProjectSnapshot]:
         """Commit new immutable asset bytes and switch the manifest atomically."""
         assets = {} if assets is None else assets
-        if set(assets) - _ASSET_FIELDS or (
-            camera_metadata is not None and not assets.get("source_path")
+        if (
+            set(assets) - _ASSET_FIELDS
+            or (camera_metadata is not None and not assets.get("source_path"))
+            or (reference_document is not None and not assets.get("profile_path"))
         ):
             return Failure((diagnostic("INVALID_SCHEMA", "project"),))
         try:
@@ -199,9 +211,14 @@ class ProjectStore:
                                 stream.flush()
                                 os.fsync(stream.fileno())
                             updates[field] = f"generations/{next_revision:08d}/{name}"
-                        if camera_metadata is not None:
-                            with (stage / "camera.json").open("xb") as stream:
-                                stream.write(camera_metadata)
+                        for name, data in (
+                            ("camera.json", camera_metadata),
+                            ("reference.json", reference_document),
+                        ):
+                            if data is None:
+                                continue
+                            with (stage / name).open("xb") as stream:
+                                stream.write(data)
                                 stream.flush()
                                 os.fsync(stream.fileno())
                         _fsync_directory(stage)

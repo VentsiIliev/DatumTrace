@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QVBoxLayout,
@@ -34,11 +35,16 @@ class CameraDialog(QDialog):
         on_saved: Callable[[app.ProjectSnapshot, app.SourceCapture], None],
         edit_work_area: Callable[[], None],
         parent: QWidget | None = None,
+        *,
+        embedded: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Camera preview and capture")
         self.resize(820, 660)
         self._worker = worker
+        self._embedded = embedded
+        self._shutdown: Callable[[], None] | None = None
+        self._settings_window: QDialog | None = None
         self._store = store
         self._preferences = preferences
         self._on_saved = on_saved
@@ -51,6 +57,8 @@ class CameraDialog(QDialog):
         self._saved = False
         self._edit_pending = False
         self._capture_revision: int | None = None
+        self._request_settings_read = False
+        self._controls_pending: dict[str, int] | None = None
         self.device = QComboBox(self)
         self.device.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -107,22 +115,52 @@ class CameraDialog(QDialog):
         size.addWidget(QLabel("×", self))
         size.addWidget(self.height_px)
         self._form.addRow("Capture size (px)", size)
-        actions = QHBoxLayout()
-        actions.addWidget(self.connect_button)
-        actions.addWidget(self.capture_button)
-        actions.addWidget(self.area_button)
-        actions.addStretch()
-        actions.addWidget(self.close_button)
         layout = QVBoxLayout(self)
-        layout.addLayout(self._form)
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+            settings = QDialog(self)
+            settings.setWindowTitle("Camera settings")
+            settings.resize(570, 600)
+            self._settings_window = settings
+            settings_layout = QVBoxLayout(settings)
+            settings_layout.addLayout(self._form)
+            settings_layout.addWidget(self.connect_button)
+            self._readback_label = QLabel(
+                "Start the camera to read its controls.", settings
+            )
+            self._readback_label.setWordWrap(True)
+            settings_layout.addWidget(self._readback_label)
+            self._control_scroll = QScrollArea(settings)
+            self._control_scroll.setWidgetResizable(True)
+            settings_layout.addWidget(self._control_scroll, 1)
+            self._apply_controls = QPushButton("Apply camera controls", settings)
+            self._apply_controls.setEnabled(False)
+            self._apply_controls.clicked.connect(self._write_controls)
+            settings_layout.addWidget(self._apply_controls)
+            settings_layout.addWidget(self.close_button)
+            self.close_button.clicked.disconnect(self.reject)
+            self.close_button.clicked.connect(settings.reject)
+            self._control_fields: dict[str, tuple[QSpinBox, int]] = {}
+            self.area_button.hide()
+            self.capture_button.hide()
+        else:
+            layout.addLayout(self._form)
         layout.addWidget(self.preview, 1)
         layout.addWidget(self.status)
-        layout.addLayout(actions)
+        if not embedded:
+            actions = QHBoxLayout()
+            actions.addWidget(self.connect_button)
+            actions.addWidget(self.capture_button)
+            actions.addWidget(self.area_button)
+            actions.addStretch()
+            actions.addWidget(self.close_button)
+            layout.addLayout(actions)
         self._poll = QTimer(self)
         self._poll.setInterval(33)
         self._poll.timeout.connect(self._step)
         self._poll.start()
-        self._find_devices(str(preferences.value("camera_device", "")))
+        saved_path = str(preferences.value("camera_device", ""))
+        self._find_devices(saved_path, auto_start=embedded and bool(saved_path))
 
     def _selected_path(self) -> str:
         path = self.device.currentData()
@@ -135,7 +173,7 @@ class CameraDialog(QDialog):
     def _refresh_devices(self) -> None:
         self._find_devices(self._selected_path())
 
-    def _find_devices(self, selected_path: str) -> None:
+    def _find_devices(self, selected_path: str, *, auto_start: bool = False) -> None:
         self.status.setText("Looking for V4L2 cameras…")
 
         def populate(devices: tuple[app.CameraDevice, ...]) -> None:
@@ -160,6 +198,8 @@ class CameraDialog(QDialog):
                 if devices
                 else "No cameras found. Connect a camera and refresh, or enter its V4L2 path."
             )
+            if auto_start and not self._exit_requested:
+                self._toggle()
 
         self._submit(app.list_camera_devices, populate)
         self._refresh_actions()
@@ -194,7 +234,13 @@ class CameraDialog(QDialog):
         )
         self.close_button.setEnabled(not self._exit_requested)
 
-    def _submit(self, operation: Callable[[], T], receive: Callable[[T], None]) -> None:
+    def _submit(
+        self,
+        operation: Callable[[], T],
+        receive: Callable[[T], None],
+        *,
+        obsolete: Callable[[], None] | None = None,
+    ) -> None:
         future = self._worker.submit_explicit(
             None,
             lambda _snapshot, _cancelled: operation(),
@@ -204,6 +250,7 @@ class CameraDialog(QDialog):
         def complete() -> bool:
             if not future.done():
                 return False
+            self._complete = None
             try:
                 outcome = future.result()
             except Exception as error:  # noqa: BLE001 - display unexpected worker failures.
@@ -211,11 +258,8 @@ class CameraDialog(QDialog):
                 return True
             if outcome.status == "completed":
                 receive(cast(T, outcome.value))
-            elif self._capture_revision is not None:
-                self._capture_revision = None
-                self.status.setText(
-                    "Project changed before the capture could be saved."
-                )
+            elif obsolete is not None:
+                obsolete()
             return True
 
         self._complete = complete
@@ -253,6 +297,96 @@ class CameraDialog(QDialog):
         self.status.setText(
             f"Live · {width} × {height} px · {result.value.pixel_format} · raw preview{save_hint}"
         )
+        if (
+            self._settings_window is not None
+            and self._settings_window.isVisible()
+            and not self._exit_requested
+        ):
+            self._read_controls()
+
+    @property
+    def live_camera(self) -> app.LiveCamera | None:
+        return None if self._disconnecting or self._exit_requested else self._camera
+
+    @property
+    def capture_pending(self) -> bool:
+        return self._capture_revision is not None
+
+    def open_settings(self) -> None:
+        if self._settings_window is not None:
+            self._settings_window.open()
+            self._request_settings_read = True
+
+    def _read_controls(self) -> None:
+        camera = self.live_camera
+        if camera is not None:
+            self._apply_controls.setEnabled(False)
+            self._submit(lambda: app.contract_result(camera.setup), self._show_controls)
+
+    def _show_controls(self, result: app.Result[app.CameraDiagnostics]) -> None:
+        self._control_fields.clear()
+        panel = QWidget()
+        controls = QFormLayout(panel)
+        self._control_scroll.setWidget(panel)
+        if isinstance(result, app.Failure):
+            self._readback_label.setText(self._diagnostics(result))
+            return
+        width, height = result.value.image_size
+        self._readback_label.setText(
+            f"Current mode: {width} × {height} px · {result.value.pixel_format}"
+            if result.value.controls
+            else f"Current mode: {width} × {height} px · Camera control readbacks unavailable."
+        )
+        for control in result.value.controls:
+            name = control.name.replace("_", " ").capitalize()
+            if not app.control_editable(control) or control.value is None:
+                controls.addRow(
+                    name,
+                    QLabel(
+                        "Unavailable" if control.value is None else str(control.value),
+                        panel,
+                    ),
+                )
+                continue
+            minimum, maximum = (
+                (0, 1) if control.kind == "bool" else (control.minimum, control.maximum)
+            )
+            if minimum is None or maximum is None:
+                continue
+            field = QSpinBox(panel)
+            field.setRange(minimum, maximum)
+            field.setSingleStep(control.step or 1)
+            field.setValue(control.value)
+            controls.addRow(name, field)
+            self._control_fields[control.name] = (field, control.value)
+        self._apply_controls.setEnabled(bool(self._control_fields))
+
+    def _write_controls(self) -> None:
+        if self.live_camera is None:
+            return
+        self._controls_pending = {
+            name: field.value()
+            for name, (field, before) in self._control_fields.items()
+            if field.value() != before
+        }
+        self._apply_controls.setEnabled(False)
+
+    def _write_controls_finished(
+        self, result: app.Result[app.CameraDiagnostics]
+    ) -> None:
+        self._show_controls(result)
+        if isinstance(result, app.Failure):
+            self.status.setText(
+                "Camera control change failed. Recheck the device settings and verify the session."
+            )
+        else:
+            self.status.setText(
+                "Camera controls read. Verify the session again after any changes."
+            )
+
+    def shutdown(self, finished: Callable[[], None]) -> None:
+        self._shutdown = finished
+        self.reject()
 
     @staticmethod
     def _diagnostics(failure: app.Failure) -> str:
@@ -270,6 +404,10 @@ class CameraDialog(QDialog):
         self.status.setText("Saving a full-resolution camera image…")
         self._refresh_actions()
 
+    def _capture_obsolete(self) -> None:
+        self._capture_revision = None
+        self.status.setText("The setup changed before the capture could be saved.")
+
     def _show_preview(self, result: app.Result[app.CameraPreview]) -> None:
         if isinstance(result, app.Failure):
             self._camera_error(self._diagnostics(result))
@@ -279,7 +417,7 @@ class CameraDialog(QDialog):
         width, height = result.value.image_size
         image = QImage(
             result.value.gray8, width, height, width, QImage.Format.Format_Grayscale8
-        )
+        ).copy()
         self.preview.setPixmap(
             QPixmap.fromImage(image).scaled(
                 self.preview.size(),
@@ -324,7 +462,8 @@ class CameraDialog(QDialog):
         if self._complete is not None:
             if not self._complete():
                 return
-            self._complete = None
+            if self._complete is not None:
+                return
         if self._exit_requested or self._disconnecting:
             self._edit_pending = False
             self._capture_revision = None
@@ -335,10 +474,31 @@ class CameraDialog(QDialog):
                 self._submit(camera.close, lambda _value: None)
             elif self._exit_requested:
                 self._poll.stop()
+                if self._shutdown is not None:
+                    self._shutdown()
+                    return
                 super().reject()
                 return
             else:
                 self._disconnecting = False
+                if self._settings_window is not None:
+                    self._readback_label.setText(
+                        "Start the camera to read its controls."
+                    )
+                    self._apply_controls.setEnabled(False)
+        elif self._request_settings_read:
+            self._request_settings_read = False
+            self._read_controls()
+        elif self._controls_pending is not None:
+            configured, changes = self.live_camera, self._controls_pending
+            self._controls_pending = None
+            if configured is not None:
+                self._submit(
+                    lambda: app.contract_result(
+                        lambda: configured.set_controls(changes)
+                    ),
+                    self._write_controls_finished,
+                )
         elif self._edit_pending:
             self._edit_pending = False
             self._edit_on_frozen_capture()
@@ -348,6 +508,7 @@ class CameraDialog(QDialog):
                 self._submit(
                     lambda: app.save_live_capture(camera, store, revision=revision),
                     self._capture_finished,
+                    obsolete=self._capture_obsolete,
                 )
             else:
                 self._submit(

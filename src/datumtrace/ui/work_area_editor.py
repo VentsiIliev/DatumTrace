@@ -440,7 +440,7 @@ class WorkAreaEditor(QDialog):
         )
         self.validity.setWordWrap(True)
         self.confirm_setup = QCheckBox(
-            "I confirm the file uses this verified setup and the selection is correct in this undistorted view.",
+            "I confirm this image uses the verified setup and the selection is correct in this undistorted view.",
             self,
         )
         self.confirm_setup.setVisible(binding is not None)

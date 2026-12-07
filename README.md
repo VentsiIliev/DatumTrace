@@ -25,51 +25,45 @@ This keeps ROS plugins from another Python installation out of the tests.
 
 The CLI can run headlessly. For a core-only install, use `python -m pip install .`.
 The optional `gui` extra supplies PySide6,
-and `gui-test` supplies pytest-qt. Start the optional desktop with
-`datumtrace gui`; open a project with `datumtrace gui --project PATH`. The
-workspace supports project creation/opening, camera preview and capture, original image import, a Work Area
-editor with an undistorted view when calibration permits, and the five-stage
-calibration wizard. Work Area drafts are committed as unbound project
-selections unless the operator confirms the verified imaging setup; unbound
-selections remain blocked for metric detection. The wizard reads diagnostic
-and image evidence without opening a camera and saves a verified calibration
-profile into the active project.
+and `gui-test` supplies pytest-qt. Start the desktop with `datumtrace gui`.
 
-## Live camera
+## Desktop workflow
 
-Run `datumtrace gui` with the `gui` extra installed. Choose **Capture**, select
-a camera from the dropdown, and click **Start camera**. Use **Refresh** after
-connecting a device, or choose **Enter device path manually…** to use an explicit
-V4L2 path. Leave both size fields at
-**Default** to use the driver mode, or set both to request a specific resolution.
-The dialog shows the negotiated mode and remembers the device and requested size.
+On first use, open **Setup → Camera settings…**, select your V4L2 camera and
+click **Start camera**. DatumTrace remembers the device and requested size and
+opens the live feed automatically on subsequent launches. The settings dialog
+reads the negotiated mode and current driver controls. Use **Apply camera
+controls** to send edits to the device and read back the result. A control
+marked unavailable or inactive is shown without an editor. The camera driver
+determines which settings persist after a disconnect.
 
-You can preview with no project open. To save images, choose **New project** and
-select an empty folder, or choose **Open project** and select an existing project
-folder before opening the camera dialog. Each click on **Capture** saves a lossless,
-full-resolution PNG as the current source and retains earlier originals in the
-project's generation folders. Use **Work Area…** after a capture to edit over the
-saved frame. Live preview resumes when the editor closes.
+Use **Setup → Calibrate…** for the measured board and reference procedure.
+The wizard reads the live camera settings and also supports importing an
+offline diagnostics report. **Setup → Work Area…** edits a frozen capture and
+records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)
+and [Work Area](docs/specs/15-work-area.md) describe the checks.
 
-Desktop captures are raw evidence. The adjacent `camera.json` records the device,
-negotiated size and pixel format, UTC receipt time, SHA-256, and an acquisition
-session ID shared by shots until the stream closes. Verified metric work still
-requires the calibration and reference checks. See [Calibration](docs/specs/05-calibration.md).
+For a new camera session, place the independent reference, take a **Capture**,
+and use **Setup → Verify camera session…**. Remove the reference after it passes.
+With setup verified, the operator workflow is:
 
-Close the live preview and choose **Calibrate**. The wizard reads the camera and
-resolution of the current desktop capture, or uses the last configured camera
-when no camera capture is active. Use **Read camera again** after adjusting its
-controls. **Import diagnostics report…** is available for offline calibration.
+1. **Capture** saves the full-resolution image of the part.
+2. **Convert** runs detection and CAD reconstruction and displays the DXF preview.
+3. **Export…** saves the displayed candidate after you inspect it and choose a destination.
+
+DatumTrace manages the local workspace under
+`${XDG_DATA_HOME:-$HOME/.local/share}/datumtrace/workspace`. Each capture preserves
+the original PNG and its device, mode, control readbacks, UTC time, SHA-256,
+and session ID. Use `datumtrace gui --project PATH` to reuse an existing
+DatumTrace folder. Profiles saved by an older wizard need to be saved with
+their reference definition before using the live session check.
 
 ## DXF review
 
 Follow the [offline quickstart](docs/offline-quickstart.md) to reproduce a synthetic DXF with the CLI.
 
-Use **Export…** to review a project's current measured rings, or choose
-**File → Review archived rings…** to review a standalone rings file without a
-camera. To try the standalone flow, open `docs/contracts/fixtures/synthetic_rings.json`,
+Choose **File → Review archived rings…** to review a standalone rings file without a camera. To try the standalone flow, open `docs/contracts/fixtures/synthetic_rings.json`,
 choose a DXF and JSON report destination, and enable unverified export. Inspect
 the overlay and geometry summary, accept the current candidate, and choose
-**Export DXF**. Changing the target or origin requires a new review. The
-desktop Detect and Optimize actions are placeholders. Run
+**Export DXF**. Changing the target or origin requires a new review. Run
 `deactivate` to exit the virtual environment.

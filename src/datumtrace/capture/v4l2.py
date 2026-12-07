@@ -104,6 +104,20 @@ class ControlReadback:
     flags: tuple[str, ...]
 
 
+def control_editable(control: ControlReadback) -> bool:
+    return (
+        control.kind in {"int", "bool", "menu", "intmenu"}
+        and control.value is not None
+        and not {
+            "inactive",
+            "disabled",
+            "read-only",
+            "write-only",
+            "grabbed",
+        }.intersection(control.flags)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class CameraDiagnostics:
     device: str
@@ -343,6 +357,74 @@ class LiveCamera:
         self.device = device
         self.session_id = uuid4().hex
         self._camera: CameraStream | None = camera
+
+    def control_readbacks(self) -> tuple[ControlReadback, ...]:
+        return _controls(_device_path(self.device))
+
+    def setup(self) -> CameraDiagnostics:
+        readbacks = self.control_readbacks()
+        return CameraDiagnostics(
+            str(self.device),
+            (),
+            self.image_size,
+            self.image_size,
+            self.pixel_format,
+            readbacks,
+            _typed_controls(readbacks),
+            None,
+            None,
+        )
+
+    def set_controls(self, changes: Mapping[str, int]) -> CameraDiagnostics:
+        available = {control.name: control for control in self.control_readbacks()}
+        for name, value in changes.items():
+            control = available.get(name)
+            minimum: int | None
+            maximum: int | None
+            if control is not None and control.kind == "bool":
+                minimum, maximum = 0, 1
+            else:
+                minimum = None if control is None else control.minimum
+                maximum = None if control is None else control.maximum
+            if (
+                control is None
+                or not re.fullmatch(r"\w+", name)
+                or not control_editable(control)
+                or minimum is None
+                or maximum is None
+                or type(value) is not int
+                or not minimum <= value <= maximum
+                or (value - minimum) % (control.step or 1)
+            ):
+                raise _unavailable(
+                    self.device,
+                    f"The driver does not accept the requested value for {name}.",
+                )
+        if changes:
+            # Even a failed driver write can change part of a multi-control request.
+            self.session_id = uuid4().hex
+            node = _device_path(self.device)
+            try:
+                result = run(
+                    [
+                        "v4l2-ctl",
+                        "--device",
+                        str(node),
+                        "--set-ctrl",
+                        ",".join(f"{name}={value}" for name, value in changes.items()),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                if result.returncode:
+                    raise OSError(
+                        result.stderr.strip() or "The camera rejected the settings."
+                    )
+            except (OSError, TimeoutExpired) as error:
+                raise _unavailable(self.device, str(error)) from error
+        return self.setup()
 
     def _read(self) -> NDArray[np.integer | np.floating]:
         if self._camera is None:

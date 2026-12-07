@@ -193,3 +193,191 @@ def test_cli_persists_failed_reference_evidence_atomically(
     persisted = app.load_contract(app.Slot.CALIBRATION, profile_path)
     assert isinstance(persisted, app.Ok)
     assert persisted.value.as_dict()["verification"]["status"] == "failed"
+
+
+def test_desktop_operator_auto_preview_verifies_converts_and_exports(
+    profile, tmp_path, monkeypatch
+):
+    """Drive the production operator path with synthetic camera frames."""
+    pytest.importorskip("PySide6")
+    from dataclasses import asdict
+    from subprocess import CompletedProcess
+    from time import monotonic, sleep
+
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+    from datumtrace.capture import v4l2
+    from datumtrace.ui import desktop
+
+    device = Path("/dev/video42")
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("camera_device", str(device))
+    settings.setValue("camera_width", WIDTH)
+    settings.setValue("camera_height", HEIGHT)
+    monkeypatch.setattr(desktop, "QSettings", lambda *_: settings)
+    controls = v4l2.parse_controls("""
+focus_absolute 0x009a090a (int) : min=0 max=255 step=1 default=10 value=10
+focus_automatic_continuous 0x009a090c (bool) : default=0 value=0
+auto_exposure 0x009a0901 (menu) : min=0 max=3 default=1 value=1
+exposure_time_absolute 0x009a0902 (int) : min=3 max=1000 step=1 default=40 value=40
+gain 0x00980913 (int) : min=0 max=255 step=1 default=4 value=4
+white_balance_temperature 0x0098091a (int) : min=2800 max=6500 step=1 default=4500 value=4500
+white_balance_automatic 0x0098090c (bool) : default=0 value=0
+""")
+    monkeypatch.setattr(v4l2, "_controls", lambda _: controls)
+    writes = []
+
+    def write_controls(argv, **kwargs):
+        nonlocal controls
+        assert argv[:-1] == ["v4l2-ctl", "--device", str(device), "--set-ctrl"]
+        name, value = argv[-1].split("=")
+        writes.append((name, value))
+        controls = tuple(
+            replace(item, value=int(value)) if item.name == name else item
+            for item in controls
+        )
+        return CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(v4l2, "run", write_controls)
+    monkeypatch.setattr(v4l2, "_device_path", lambda _: device)
+    monkeypatch.setattr(
+        app, "list_camera_devices", lambda: (app.CameraDevice(device, "Test camera"),)
+    )
+
+    reference_image = _image()
+
+    class Stream:
+        closed = False
+        pixels = reference_image
+
+        def isOpened(self):
+            return True
+
+        def get_properties(self):
+            return {
+                "width": WIDTH,
+                "height": HEIGHT,
+                "fourcc": int.from_bytes(b"YUYV", "little"),
+                "backend_name": "V4L2",
+            }
+
+        def capture(self):
+            return self.pixels
+
+        def close(self):
+            self.closed = True
+
+    stream = Stream()
+    monkeypatch.setattr(v4l2, "_OpenCVStream", lambda *_: stream)
+    values = profile.as_dict()
+    values["camera"]["source_id"] = str(device)
+    values["camera"]["controls"] = asdict(
+        app.CameraControls(10, False, 40, False, 4, 4500, False)
+    )
+    prepared = app.encode_contract(app.Slot.CALIBRATION, values)
+    assert isinstance(prepared, app.Ok)
+    initial = _verify(
+        replace(_frame(reference_image), source_id=str(device)), prepared.value
+    )
+    assert initial.profile is not None and initial.status == "success"
+    declared = app.encode_contract(
+        app.Slot.REFERENCE, {"schema": 1, **asdict(REFERENCE)}
+    )
+    assert isinstance(declared, app.Ok)
+    root = tmp_path / "workspace"
+    store = app.ProjectStore.create(root, created_at=VERIFIED_AT)
+    assert isinstance(
+        store.commit(
+            expected_revision=0,
+            assets={"profile_path": initial.profile.data},
+            reference_document=declared.value.data,
+        ),
+        app.Ok,
+    )
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes
+    )
+    output = tmp_path / "result.dxf"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_args, **_kwargs: (str(output), "DXF")
+    )
+    qt = QApplication.instance() or QApplication([])
+    window = desktop.MainWindow(root, live=True)
+    window.show()
+
+    def until(condition):
+        deadline = monotonic() + 15
+        while not condition() and monotonic() < deadline:
+            qt.processEvents()
+            sleep(0.01)
+        assert condition(), window._status.text()
+
+    try:
+        until(window._capture_button.isEnabled)
+        assert window._camera_panel is not None
+        assert window._camera_panel.preview.pixmap() is not None
+        window._camera_settings()
+        until(lambda: "focus_absolute" in window._camera_panel._control_fields)
+        field, value = window._camera_panel._control_fields["focus_absolute"]
+        assert field.value() == value == 10
+        window._camera_panel._settings_window.reject()
+        window._capture_button.click()
+        until(
+            lambda: (
+                store.snapshot().revision == 2 and window._convert_button.isEnabled()
+            )
+        )
+        window._convert_button.click()
+        until(lambda: "verify this camera session" in window._status.text())
+        assert not window._export_button.isEnabled()
+        window._verify_session()
+        until(lambda: "Session verified" in window._status.text())
+        assert store.snapshot().revision == 3
+        stream.pixels = _image(length=24, short=16, hole=True)
+        window._capture_button.click()
+        until(
+            lambda: (
+                store.snapshot().revision == 4 and window._convert_button.isEnabled()
+            )
+        )
+        window._convert_button.click()
+        until(window._export_button.isEnabled)
+        assert window._cad_view.pixmap() is not None
+        window._export_button.click()
+        until(lambda: output.exists() and "Exported" in window._status.text())
+        import ezdxf
+
+        dxf = ezdxf.readfile(output)
+        assert dxf.units == 4
+        assert {entity.dxf.layer for entity in dxf.modelspace()} == {"OUTER", "HOLES"}
+        session_id = window._camera_panel.live_camera.session_id
+        window._camera_settings()
+        until(window._camera_panel._apply_controls.isEnabled)
+        gain, _ = window._camera_panel._control_fields["gain"]
+        gain.setValue(5)
+        window._camera_panel._apply_controls.click()
+        until(
+            lambda: (
+                writes == [("gain", "5")]
+                and window._camera_panel._control_fields["gain"][1] == 5
+            )
+        )
+        assert window._camera_panel.live_camera.session_id != session_id
+        window._camera_panel._settings_window.reject()
+        window._capture_button.click()
+        until(
+            lambda: (
+                store.snapshot().revision == 6
+                and not window._export_button.isEnabled()
+                and window._convert_button.isEnabled()
+            )
+        )
+        window._convert_button.click()
+        until(lambda: "verify this camera session" in window._status.text())
+        assert output.exists()
+    finally:
+        window.close()
+        until(lambda: not window.isVisible())
+        assert stream.closed
+        qt.processEvents()

@@ -6,26 +6,25 @@ The HTML reference is a visual specification for the PySide6 application. Its il
 
 ## Layout
 
-Use logical Qt coordinates. At 1280 × 820, place a top command bar and a bottom status bar around a horizontal splitter. The left pane begins at 264 px with controls and diagnostics. The center and right panes share the remaining width for Source and CAD previews, with a default 55/45 split. Minimum remembered pane widths are 224, 320 and 300 px. At narrower widths, keep the controls collapsible and switch the previews to a tab pair instead of truncating export actions. Persist splitter sizes and theme as local UI preferences, outside project revision and review digest.
+Use logical Qt coordinates. The main window shows the live camera, last capture,
+and DXF preview. The action bar presents Capture, Convert, and Export in that
+order. Setup contains device and controls, calibration, session verification, and
+Work Area editing. Persist splitter sizes and theme as local UI preferences.
 
 | Screen | Content in reading and tab order |
 | --- | --- |
-| Workspace | Menu and project name, Import/Capture/Work Area/Calibrate/Detect/Optimize/Export, active settings, Source preview, CAD preview, ring inspector and task status. Place actionable problems in the side pane next to the affected action. |
+| Operator workspace | Live feed, last capture, reviewed DXF preview, Capture/Convert/Export, and operation status. |
+| Camera settings | Available V4L2 devices, explicit path fallback, requested image size, negotiated mode, actual control values, and explicit Apply for supported controls. |
 | Work Area dialog | Mode selector, frozen source viewport, zoom/fit actions, pixel/metric bounds, validity status, Reset, Cancel and Apply. Show the outside shade and safety band with separate patterns/colors. |
 | Calibration wizard | Stage list, current pane, evidence summary, Back/Next or stage action, Cancel. Final Save requires verified state. Camera and reference actions have explicit source/pose controls. |
-| Export dialog | Path and Browse, target and origin, topology and geometry summary, diagnostics, review action, Cancel and Export. Show explicit overwrite confirmation before submit. |
-| Capture diagnostics | Device, mode, actual readbacks, known/unknown control labels, image preview, uniformity and clipping observations, Capture original, Work Area and Close. Display unknown values as “Unavailable”. |
+| Archived export dialog | Path and Browse, target and origin, topology and geometry summary, diagnostics, review action, Cancel and Export. Show explicit overwrite confirmation before submit. |
 
-The workspace **Capture** dialog supports raw live preview and project acquisition.
-Camera I/O and PNG encoding run on the serial workspace worker with at most one
-pending frame operation. A refreshable dropdown lists V4L2 image-capture devices
-by name and prefers stable device paths. An explicit path can also be entered.
-The operator explicitly starts the selected device and
-can preview before opening a project. With a project open, repeated captures
-share one acquisition session until Stop or Close. Each shot commits a new source
-generation and invalidates derived rings, reports, and review. Work Area editing
-inside the dialog uses the last saved frame and pauses preview updates until the
-editor closes. Use CLI diagnostics for detailed control readbacks and uniformity.
+The default workspace uses app-managed immutable generations. The configured
+camera opens on startup. Repeated captures share one acquisition session until
+the stream closes or controls change. Camera I/O, encoding and conversion use
+the serial workspace worker. New captures invalidate derived rings, reports
+and review. The Work Area editor uses the last saved frame while the stream
+remains open. Use CLI diagnostics for detailed uniformity measurements.
 
 Use the host's default UI font, a monospaced font for coordinates and hashes and a minimum 13 px logical base size on the reference layout. Provide neutral light and dark palettes. In both themes use distinct foreground, panel, selected, warning, error and stale states. All interactive controls have text labels or accessible names. Keep text contrast ≥4.5:1 and indicate warning, error and stale status with text as well as color. Preserve focus on the initiating control unless a dialog opens; return focus when it closes. Use native dialogs for opening/saving when supported.
 
@@ -41,13 +40,12 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 
 | Given and action | Observable result |
 | --- | --- |
-| New project, no frame | Source shows “Import an image or capture a frame.” Detect, Optimize and Export disabled. Capture opens available-device workflow. |
-| Loaded raw frame, no accepted calibration | Source and diagnostics remain available, CAD reports “Verify calibration to measure.” Raw Work Area drafts are allowed. |
-| Verified setup, compatible source, compatible Work Area | Detect enabled. A current successful result enables Optimize and makes measured CAD visible. |
-| Valid geometry, review missing | Export dialog can be opened to inspect evidence. Its final Export action is disabled until the current preview hash has been accepted. |
-| Work Area draft open or stale | Main export is disabled with the reason. Cancel restores the prior selection. Reset Apply creates a new full-frame generation. |
-| Detection changes while optimization is running | Clear review immediately. Keep old drawing marked stale. Discard out-of-date worker results, even if they complete without error. |
-| Reconstruction-only change | Keep measured rings. Invalidate candidate and review, trim obsolete queued preview jobs and run the latest requested preview. |
+| Launch with a configured camera | Show the live feed and make Capture available when the first frame arrives. |
+| Captured a raw frame | Preserve the original and make Convert available. A missing or incompatible setup gives an actionable diagnostic. |
+| Verified session and compatible capture and Work Area | Convert runs detection and reconstruction and displays the audited candidate. |
+| Operator selects Export and a destination | The displayed digest is acknowledged for publication through the revision guard. An existing destination needs explicit overwrite confirmation. |
+| Work Area draft open or stale | The modal editor keeps operator actions unavailable. Stale saved selections block conversion. A committed reset explicitly restores full-frame processing. |
+| New capture or setup edit | Clear the converted preview on a new capture, committed Work Area change or calibration update. A driver control write starts a new acquisition session and requires verification before further conversion. |
 | Reference check fails | Retain failed evidence in diagnostics, block new production detection and leave old captures as archived results. Calibration Save stays disabled. |
 | Publish rejected by revision guard | Show “Project changed. Review the current result again.” Existing final output remains intact. |
 | Close during pre-commit work | Cancel disposable tasks and release resources. A confirmed commit in progress completes or reports its partial result before close. |
