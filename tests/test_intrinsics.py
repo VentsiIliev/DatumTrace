@@ -177,9 +177,10 @@ def test_holdout_noise_fails_independently_without_changing_training(projected):
     assert outcome.status == "failed"
     assert outcome.diagnostics[0].code == "CALIBRATION_QUALITY"
     message = outcome.diagnostics[0].message
-    assert "Training RMS" in message and "is within the 1.00 px limit" in message
+    assert "Training RMS" in message and "is within the 1.0000 px limit" in message
     assert (
-        "Independent hold-out RMS" in message and "exceeds the 0.70 px limit" in message
+        "Independent hold-out RMS" in message
+        and "exceeds the 0.7000 px limit" in message
     )
     assert outcome.profile is not None
     intrinsics = outcome.profile.as_dict()["intrinsics"]
@@ -187,6 +188,17 @@ def test_holdout_noise_fails_independently_without_changing_training(projected):
     assert intrinsics["training_rms_px"] < 1e-4
     assert intrinsics["holdout_rms_px"] > 0.70
     np.testing.assert_allclose(intrinsics["K"], expected_k, atol=1e-3, rtol=0)
+
+    custom = app.IntrinsicsLimits(holdout_rms_px=intrinsics["holdout_rms_px"] + 0.01)
+    passing = _calibrate(training, holdout, limits=custom)
+    assert passing.status == "success" and passing.profile is not None
+    assert (
+        passing.profile.as_dict()["intrinsics"]["limits"]["holdout_rms_px"]
+        == custom.holdout_rms_px
+    )
+    assert app.decode_contract(app.Slot.CALIBRATION, passing.profile.data) == app.Ok(
+        passing.profile
+    )
 
 
 def test_temporary_training_limit_persists_reusable_intrinsics(

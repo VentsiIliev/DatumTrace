@@ -16,6 +16,12 @@ from datumtrace.calibration.charuco import Board, board_dictionaries
 from datumtrace.calibration.intrinsics import CalibrationResult, CancelCheck
 from datumtrace.calibration.plane import PlaneSetup
 from datumtrace.calibration.reference import Reference
+from datumtrace.calibration_limits import (
+    DEFAULT_INTRINSICS_LIMITS,
+    DEFAULT_PLANE_LIMITS,
+    IntrinsicsLimits,
+    PlaneLimits,
+)
 from datumtrace.capture import issuance
 from datumtrace.capture.model import Camera, CameraControls, Frame, Size, SourceCapture
 from datumtrace.capture.sources import read_file
@@ -167,6 +173,7 @@ __all__ = [
     "Geometry",
     "GeometryStats",
     "IntrinsicsAttempt",
+    "IntrinsicsLimits",
     "JobOutcome",
     "JobToken",
     "Line",
@@ -174,6 +181,7 @@ __all__ = [
     "MetricRing",
     "Ok",
     "PixelAnalysis",
+    "PlaneLimits",
     "PlaneSetup",
     "Polyline",
     "Primitive",
@@ -1213,6 +1221,7 @@ def calibrate_intrinsics(
     created_at: datetime,
     fixed_controls_confirmed: bool,
     cancel: CancelCheck | None = None,
+    limits: IntrinsicsLimits = DEFAULT_INTRINSICS_LIMITS,
 ) -> CalibrationResult:
     """Fit the current camera and evaluate independent hold-out views."""
     outcome = contract_result(
@@ -1224,6 +1233,7 @@ def calibrate_intrinsics(
             created_at=created_at,
             fixed_controls_confirmed=fixed_controls_confirmed,
             cancel=cancel,
+            limits=limits,
         )
     )
     if isinstance(outcome, Failure):
@@ -1287,6 +1297,7 @@ def run_intrinsics_attempt(
     log_path: Path,
     checkpoint_path: Path | None = None,
     cancel: CancelCheck | None = None,
+    limits: IntrinsicsLimits = DEFAULT_INTRINSICS_LIMITS,
 ) -> IntrinsicsAttempt:
     """Fit archived board views and keep a local log for successful and failed attempts."""
     started = datetime.now(UTC)
@@ -1319,14 +1330,15 @@ def run_intrinsics_attempt(
             created_at=started,
             fixed_controls_confirmed=fixed_controls_confirmed,
             cancel=cancel,
+            limits=limits,
         )
     log = {
         "stage": "intrinsics",
         "started_at": started.isoformat().replace("+00:00", "Z"),
         "status": result.status,
         "rms_limits_px": {
-            "training": intrinsics.TRAINING_RMS_LIMIT_PX,
-            "holdout": intrinsics.HOLDOUT_RMS_LIMIT_PX,
+            "training": limits.training_rms_px,
+            "holdout": limits.holdout_rms_px,
         },
         "diagnostics": [asdict(item) for item in result.diagnostics],
         "fit": None
@@ -1377,10 +1389,13 @@ def calibrate_plane(
     setup: PlaneSetup,
     *,
     cancel: CancelCheck | None = None,
+    limits: PlaneLimits = DEFAULT_PLANE_LIMITS,
 ) -> CalibrationResult:
     """Fit the plane of a declared setup and invalidate reference verification."""
     outcome = contract_result(
-        lambda: plane.calibrate_plane(frame, profile, setup, cancel=cancel)
+        lambda: plane.calibrate_plane(
+            frame, profile, setup, cancel=cancel, limits=limits
+        )
     )
     if isinstance(outcome, Failure):
         return CalibrationResult("failed", None, outcome.diagnostics)

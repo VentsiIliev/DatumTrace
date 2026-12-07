@@ -76,6 +76,9 @@ The wizard saves the last successful intrinsics in the workspace.
 Choose **Reuse saved intrinsics** on **Board views** to continue with the same
 camera and settings. The wizard still asks for plane mapping and reference
 verification. See the [temporary workflow testing limit](docs/specs/05-calibration.md#intrinsics).
+For workflow testing, use **Setup → Advanced calibration limits…** or
+**Advanced limits…** in the wizard. Changes apply to the next fit and are saved
+with its calibration evidence. **Restore Defaults** restores the application defaults.
 
 **Setup → Work Area…** edits a frozen capture and
 records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)

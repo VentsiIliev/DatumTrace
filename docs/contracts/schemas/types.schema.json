@@ -321,6 +321,24 @@
             "passed",
             "failed"
           ]
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "training_rms_px": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "holdout_rms_px": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "training_rms_px",
+            "holdout_rms_px"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -427,13 +445,11 @@
               },
               "training_rms_px": {
                 "type": "number",
-                "minimum": 0,
-                "maximum": 1.0
+                "minimum": 0
               },
               "holdout_rms_px": {
                 "type": "number",
-                "minimum": 0,
-                "maximum": 0.7
+                "minimum": 0
               },
               "training_sha256": {
                 "type": "array",
@@ -610,6 +626,35 @@
             "passed",
             "failed"
           ]
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "inlier_residual_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "inliers_percent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "holdout_rms_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "holdout_max_mm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "inlier_residual_mm",
+            "inliers_percent",
+            "holdout_rms_mm",
+            "holdout_max_mm"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -698,8 +743,7 @@
                 "type": "array",
                 "items": {
                   "type": "number",
-                  "minimum": 0,
-                  "maximum": 0.25
+                  "minimum": 0
                 },
                 "minItems": 1
               },

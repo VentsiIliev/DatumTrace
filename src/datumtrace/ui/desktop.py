@@ -46,6 +46,7 @@ from datumtrace.ui.calibration_inputs import (
     ReferenceFields,
     select_definition,
 )
+from datumtrace.ui.calibration_settings import edit_limits, load_limits
 from datumtrace.ui.camera_dialog import CameraDialog
 from datumtrace.ui.export_dialog import ExportDialog
 from datumtrace.ui.image_preview import ImagePreview
@@ -110,6 +111,7 @@ class CalibrationWizard(QDialog):
         self._worker = worker
         self._store = store
         self._board_preferences = preferences
+        self._fit_limits = load_limits(preferences)
         self._board_key = f"calibration_boards/{quote(str(store.root), safe='')}"
         self._revision = revision
         self._stage = 0
@@ -146,6 +148,8 @@ class CalibrationWizard(QDialog):
         self._next = QPushButton("Next", self)
         self._cancel = QPushButton("Cancel", self)
         self._save = QPushButton("Save verified profile…", self)
+        self._advanced_limits = QPushButton("Advanced limits…", self)
+        self._advanced_limits.clicked.connect(self._edit_limits)
         self._save.setEnabled(False)
         self._back.clicked.connect(self._previous)
         self._next.clicked.connect(self._advance)
@@ -168,7 +172,11 @@ class CalibrationWizard(QDialog):
         views.addWidget(self._live_preview, 2)
         layout.addLayout(views, 1)
         layout.addWidget(self._status)
-        layout.addLayout(_button_row(self._back, self._next, self._cancel, self._save))
+        layout.addLayout(
+            _button_row(
+                self._back, self._next, self._cancel, self._save, self._advanced_limits
+            )
+        )
         self._poll = QTimer(self)
         self._poll.setInterval(50)
         self._poll.timeout.connect(self._poll_job)
@@ -396,6 +404,8 @@ class CalibrationWizard(QDialog):
         self._import_setup_button.setEnabled(self._future is None)
         live = self._live_camera is not None
         idle = self._future is None
+        self._advanced_limits.setVisible(self._stage < 4)
+        self._advanced_limits.setEnabled(idle)
         self._reuse_intrinsics_button.setEnabled(
             idle and self._intrinsics_checkpoint.is_file()
         )
@@ -745,6 +755,9 @@ class CalibrationWizard(QDialog):
         self._stage = 2
         self._show_stage()
 
+    def _edit_limits(self) -> None:
+        self._fit_limits = edit_limits(self, self._fit_limits, self._board_preferences)
+
     def _run_intrinsics(self) -> None:
         camera = self._camera
         if camera is None:
@@ -786,6 +799,7 @@ class CalibrationWizard(QDialog):
             return
 
         log_path = self._capture_dir / "fit-logs" / f"intrinsics-{uuid4().hex}.json"
+        limits = self._fit_limits[0]
 
         def operation(_snapshot: object, cancelled: Event) -> app.IntrinsicsAttempt:
             return app.run_intrinsics_attempt(
@@ -797,6 +811,7 @@ class CalibrationWizard(QDialog):
                 log_path=log_path,
                 checkpoint_path=self._intrinsics_checkpoint,
                 cancel=cancelled.is_set,
+                limits=limits,
             )
 
         def complete(attempt: app.IntrinsicsAttempt) -> None:
@@ -856,9 +871,12 @@ class CalibrationWizard(QDialog):
             self._status.setText(f"Plane mapping inputs are incomplete: {error}")
             return
         profile = self._profile
+        limits = self._fit_limits[1]
 
         def operation(_snapshot: object, cancelled: Event) -> app.CalibrationResult:
-            return app.calibrate_plane(image, profile, setup, cancel=cancelled.is_set)
+            return app.calibrate_plane(
+                image, profile, setup, cancel=cancelled.is_set, limits=limits
+            )
 
         def complete(fit: app.CalibrationResult) -> None:
             plane = fit.profile.as_dict()["plane"] if fit.profile is not None else None
@@ -1047,6 +1065,9 @@ class MainWindow(QMainWindow):
         self._setup_menu = self.menuBar().addMenu("Setup")
         self._setup_menu.addAction("Camera settings…", self._camera_settings)
         self._setup_menu.addAction("Calibrate…", self._calibrate)
+        self._setup_menu.addAction(
+            "Advanced calibration limits…", self._edit_calibration_limits
+        )
         self._setup_menu.addAction("Work Area…", self._edit_work_area)
         self._setup_menu.addAction("Verify camera session…", self._verify_session)
         self._setup_menu.addAction("Import setup image…", self._import_image)
@@ -1650,6 +1671,9 @@ class MainWindow(QMainWindow):
             if area.imaging_signature is not None
             else "Work Area draft saved. Confirm its compatibility after calibration to enable conversion."
         )
+
+    def _edit_calibration_limits(self) -> None:
+        edit_limits(self, load_limits(self._preferences), self._preferences)
 
     def _calibrate(self) -> None:
         if self._camera_panel is not None and self._camera_panel.preview_is_compressed:

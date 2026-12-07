@@ -301,6 +301,18 @@ class Board:
     measurement_id: str
 
 @dataclass(frozen=True, slots=True)
+class IntrinsicsLimits:
+    training_rms_px: float = 1.0
+    holdout_rms_px: float = 0.7
+
+@dataclass(frozen=True, slots=True)
+class PlaneLimits:
+    inlier_residual_mm: float = 0.25
+    inliers_percent: int = 80
+    holdout_rms_mm: float = 0.10
+    holdout_max_mm: float = 0.25
+
+@dataclass(frozen=True, slots=True)
 class Intrinsics:
     K: Matrix3 | None
     dist: Distortion | None
@@ -310,6 +322,7 @@ class Intrinsics:
     training_rms_px: float | None
     holdout_rms_px: float | None
     status: FitStatus
+    limits: IntrinsicsLimits | None = None
 
 @dataclass(frozen=True, slots=True)
 class PlaneSetup:
@@ -328,6 +341,7 @@ class Plane:
     pose_id: str
     board_plane_offset_mm: float
     status: FitStatus
+    limits: PlaneLimits | None = None
 
 @dataclass(frozen=True, slots=True)
 class Verification:
@@ -759,6 +773,7 @@ def calibrate_intrinsics(
     created_at: datetime,
     fixed_controls_confirmed: bool,
     cancel: CancelCheck | None = None,
+    limits: IntrinsicsLimits = ...,
 ) -> CalibrationResult: ...
 def run_intrinsics_attempt(
     training_paths: tuple[Path, ...],
@@ -770,6 +785,7 @@ def run_intrinsics_attempt(
     log_path: Path,
     checkpoint_path: Path | None = None,
     cancel: CancelCheck | None = None,
+    limits: IntrinsicsLimits = ...,
 ) -> IntrinsicsAttempt: ...
 def load_intrinsics_checkpoint(
     path: Path, *, camera: Camera
@@ -780,6 +796,7 @@ def calibrate_plane(
     setup: PlaneSetup,
     *,
     cancel: CancelCheck | None = None,
+    limits: PlaneLimits = ...,
 ) -> CalibrationResult: ...
 def verify_reference(
     frame: Frame,

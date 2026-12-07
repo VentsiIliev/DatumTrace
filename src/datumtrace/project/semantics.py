@@ -3,6 +3,11 @@
 from math import hypot, isfinite
 from typing import cast
 
+from datumtrace.calibration_limits import (
+    DEFAULT_PLANE_LIMITS,
+    IntrinsicsLimits,
+    PlaneLimits,
+)
 from datumtrace.diagnostics import ContractError, DiagnosticCode, diagnostic
 from datumtrace.project.evidence import (
     Verification,
@@ -149,12 +154,15 @@ def _profile(document: WireDocument, values: JsonObject, artifact: str | None) -
         )
         if intrinsics["status"] == "passed":
             k = intrinsics["K"]
+            limits = IntrinsicsLimits(**intrinsics.get("limits", {}))
             _check(
                 k[0][0] > 0
                 and k[1][1] > 0
                 and (k[0][1], k[1][0]) == (0.0, 0.0)
                 and k[2] == [0.0, 0.0, 1.0]
-                and intrinsics["dist"][4] == 0,
+                and intrinsics["dist"][4] == 0
+                and intrinsics["training_rms_px"] <= limits.training_rms_px
+                and intrinsics["holdout_rms_px"] <= limits.holdout_rms_px,
                 "INVALID_SCHEMA",
                 "/intrinsics",
                 "Invalid passing intrinsics record.",
@@ -208,6 +216,17 @@ def _plane_fit(plane: JsonObject, board: JsonObject, artifact: str | None) -> No
 
     sign, log_abs_det = slogdet(plane["H"])
     errors = plane["holdout_errors_mm"]
+    recorded_limits = plane.get("limits")
+    limits = (
+        DEFAULT_PLANE_LIMITS
+        if recorded_limits is None
+        else PlaneLimits(
+            **{
+                **recorded_limits,
+                "inliers_percent": int(recorded_limits["inliers_percent"]),
+            }
+        )
+    )
     inliers = plane["inlier_ids"]
     training = plane["training_ids"]
     holdout = plane["holdout_ids"]
@@ -217,8 +236,9 @@ def _plane_fit(plane: JsonObject, board: JsonObject, artifact: str | None) -> No
         bool(sign != 0 and isfinite(log_abs_det))
         and len(holdout) == (len(training) + len(holdout) + 4) // 5
         and all(index < corner_count for index in training + holdout)
-        and len(inliers) * 5 >= len(training) * 4
-        and hypot(*errors) <= 0.10 * len(errors) ** 0.5
+        and len(inliers) * 100 >= len(training) * limits.inliers_percent
+        and hypot(*errors) / len(errors) ** 0.5 <= limits.holdout_rms_mm
+        and max(errors) <= limits.holdout_max_mm
         and hull.is_valid
         and isfinite(hull.area)
         and hull.area > 0

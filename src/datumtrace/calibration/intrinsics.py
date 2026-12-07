@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from datumtrace.calibration.charuco import Board, CharucoTarget, Correspondences, Points
+from datumtrace.calibration_limits import DEFAULT_INTRINSICS_LIMITS, IntrinsicsLimits
 from datumtrace.capture.model import Camera, Frame, Size
 from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
 from datumtrace.project.semantics import validate_relationships
@@ -26,9 +27,6 @@ from datumtrace.project.wire import (
 _TRAIN_COUNT = 25
 _HOLDOUT_COUNT = 5
 _TRAIN_VIEW_LIMIT = 1.0
-# Temporary workflow limit approved for testing beyond intrinsics (D40).
-TRAINING_RMS_LIMIT_PX = 1.00
-HOLDOUT_RMS_LIMIT_PX = 0.70
 _CRITERIA = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 100, 1e-10)
 CancelCheck = Callable[[], bool]
 
@@ -317,6 +315,7 @@ def calibrate_intrinsics(
     created_at: datetime,
     fixed_controls_confirmed: bool,
     cancel: CancelCheck | None,
+    limits: IntrinsicsLimits = DEFAULT_INTRINSICS_LIMITS,
 ) -> CalibrationResult:
     _check_cancel(cancel)
     base = _profile_base(board, camera, created_at)
@@ -393,15 +392,15 @@ def calibrate_intrinsics(
             errors.append(_holdout_error(view, fit))
         holdout_rms = _rms(errors)
         training_rms = _rms(fit.errors)
-        if training_rms > TRAINING_RMS_LIMIT_PX or holdout_rms > HOLDOUT_RMS_LIMIT_PX:
+        if training_rms > limits.training_rms_px or holdout_rms > limits.holdout_rms_px:
             failures = []
             for label, rms, limit in (
-                ("Training", training_rms, TRAINING_RMS_LIMIT_PX),
-                ("Independent hold-out", holdout_rms, HOLDOUT_RMS_LIMIT_PX),
+                ("Training", training_rms, limits.training_rms_px),
+                ("Independent hold-out", holdout_rms, limits.holdout_rms_px),
             ):
                 comparison = "exceeds" if rms > limit else "is within"
                 failures.append(
-                    f"{label} RMS {rms:.4f} px {comparison} the {limit:.2f} px limit."
+                    f"{label} RMS {rms:.4f} px {comparison} the {limit:.4f} px limit."
                 )
             raise _FitFailure(" ".join(failures))
     except _FitFailure as error:
@@ -416,7 +415,7 @@ def calibrate_intrinsics(
         )
     _check_cancel(cancel)
 
-    base["intrinsics"] = {
+    evidence: JsonObject = {
         "K": None if fit is None else fit.matrix.tolist(),
         "dist": None if fit is None else fit.distortion.tolist(),
         "training_sha256": [view.digest for view in accepted],
@@ -426,6 +425,9 @@ def calibrate_intrinsics(
         "holdout_rms_px": holdout_rms,
         "status": "failed" if details else "passed",
     }
+    if limits != DEFAULT_INTRINSICS_LIMITS:
+        evidence["limits"] = asdict(limits)
+    base["intrinsics"] = evidence
     return CalibrationResult(
         "failed" if details else "success",
         encode_document(Slot.CALIBRATION, base),

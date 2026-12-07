@@ -1,10 +1,10 @@
 """Deterministic image-to-plane fitting with independent corner evidence."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from itertools import combinations
-from math import comb, isfinite, sqrt
+from math import comb, hypot, isfinite, sqrt
 
 import cv2
 import numpy as np
@@ -17,6 +17,7 @@ from datumtrace.calibration.intrinsics import (
     _check_cancel,
     _frame_checks,
 )
+from datumtrace.calibration_limits import DEFAULT_PLANE_LIMITS, PlaneLimits
 from datumtrace.capture.model import Camera, CameraControls, Frame
 from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
 from datumtrace.geometry.homography import Points, canonical_matrix, project_points
@@ -29,10 +30,7 @@ from datumtrace.project.wire import (
     encode_document,
 )
 
-_INLIER_LIMIT = 0.25
 _MIN_INLIERS = 24
-_HOLDOUT_RMS_LIMIT_MM = 0.10
-_HOLDOUT_MAX_LIMIT_MM = 0.25
 _MAX_SAMPLES = 4096
 
 
@@ -132,7 +130,10 @@ def _residuals(matrix: Points, pixels: Points, measured: Points) -> Points:
 
 
 def _fit(
-    pixels: Points, measured: Points, cancel: CancelCheck | None
+    pixels: Points,
+    measured: Points,
+    cancel: CancelCheck | None,
+    inlier_threshold: float,
 ) -> tuple[Points, list[int]]:
     best_key: tuple[int, float, tuple[int, ...]] | None = None
     best: list[int] = []
@@ -145,7 +146,7 @@ def _fit(
             errors = _residuals(candidate, pixels, measured)
         except (ValueError, np.linalg.LinAlgError):
             continue
-        indices = np.flatnonzero(errors <= _INLIER_LIMIT).tolist()
+        indices = np.flatnonzero(errors <= inlier_threshold).tolist()
         key = (-len(indices), float(np.sum(errors[indices] ** 2)), sample)
         if best_key is None or key < best_key:
             best_key, best = key, indices
@@ -155,7 +156,7 @@ def _fit(
             break
         matrix = _dlt(pixels[best], measured[best])
         errors = _residuals(matrix, pixels, measured)
-        updated = np.flatnonzero(errors <= _INLIER_LIMIT).tolist()
+        updated = np.flatnonzero(errors <= inlier_threshold).tolist()
         if updated == best:
             return matrix, best
         best = updated
@@ -168,6 +169,7 @@ def _measure_plane(
     intrinsics: JsonObject,
     evidence: JsonObject,
     cancel: CancelCheck | None,
+    limits: PlaneLimits,
 ) -> None:
     corners = CharucoTarget(board).detect(frame)
     if corners is None or len(corners.ids) < 30:
@@ -186,16 +188,18 @@ def _measure_plane(
         raise ValueError("Undistorted plane corners are nonfinite.")
     evidence["training_ids"] = [corners.ids[index] for index in train]
     evidence["holdout_ids"] = [corners.ids[index] for index in holdout]
-    matrix, indices = _fit(pixels[train], measured[train], cancel)
+    matrix, indices = _fit(
+        pixels[train], measured[train], cancel, limits.inlier_residual_mm
+    )
     inliers = [train[index] for index in indices]
     evidence["inlier_ids"] = [corners.ids[index] for index in inliers]
     quadrant_count = len(_quadrants(measured[inliers], board))
-    minimum = max(_MIN_INLIERS, (4 * len(train) + 4) // 5)
+    minimum = max(_MIN_INLIERS, (limits.inliers_percent * len(train) + 99) // 100)
     if len(inliers) < minimum or quadrant_count != 4:
         fraction = len(inliers) / len(train)
         raise ValueError(
             f"{len(inliers)} of {len(train)} training corners are inliers ({fraction:.1%}). "
-            f"At least {minimum} are required (80% and at least {_MIN_INLIERS} corners). "
+            f"At least {minimum} are required ({limits.inliers_percent}% and at least {_MIN_INLIERS} corners). "
             f"Inlier quadrant coverage is {quadrant_count}/4. All four are required."
         )
     hull = measured[inliers][ConvexHull(measured[inliers]).vertices]
@@ -210,14 +214,14 @@ def _measure_plane(
     if not np.isfinite(errors).all():
         raise ValueError("Plane hold-out residuals are nonfinite.")
     evidence["holdout_errors_mm"] = errors.tolist()
-    rms = float(np.linalg.norm(errors)) / sqrt(len(errors))
+    rms = hypot(*errors) / sqrt(len(errors))
     worst_index = int(np.argmax(errors))
     maximum = float(errors[worst_index])
-    if rms > _HOLDOUT_RMS_LIMIT_MM or maximum > _HOLDOUT_MAX_LIMIT_MM:
+    if rms > limits.holdout_rms_mm or maximum > limits.holdout_max_mm:
         corner_id = corners.ids[holdout[worst_index]]
         raise ValueError(
-            f"Plane hold-out RMS {rms:.4f} mm (limit {_HOLDOUT_RMS_LIMIT_MM:.2f} mm). "
-            f"Maximum residual {maximum:.4f} mm (limit {_HOLDOUT_MAX_LIMIT_MM:.2f} mm) "
+            f"Plane hold-out RMS {rms:.4f} mm (limit {limits.holdout_rms_mm:.4f} mm). "
+            f"Maximum residual {maximum:.4f} mm (limit {limits.holdout_max_mm:.4f} mm) "
             f"at board corner ID {corner_id}."
         )
     evidence["H"] = matrix.tolist()
@@ -231,6 +235,7 @@ def calibrate_plane(
     setup: PlaneSetup,
     *,
     cancel: CancelCheck | None,
+    limits: PlaneLimits = DEFAULT_PLANE_LIMITS,
 ) -> CalibrationResult:
     _check_cancel(cancel)
     if profile.slot is not Slot.CALIBRATION:
@@ -269,7 +274,7 @@ def calibrate_plane(
     board = Board(
         **{key: value for key, value in values["board"].items() if key != "schema"}
     )
-    evidence = {
+    evidence: JsonObject = {
         "pose_id": setup.pose_id,
         "board_plane_offset_mm": setup.board_plane_offset_mm,
         "image_sha256": frame.image_sha256,
@@ -281,9 +286,11 @@ def calibrate_plane(
         "hull_mm": None,
         "status": "failed",
     }
+    if limits != DEFAULT_PLANE_LIMITS:
+        evidence["limits"] = asdict(limits)
     details: tuple[Diagnostic, ...]
     try:
-        _measure_plane(frame, board, intrinsics, evidence, cancel)
+        _measure_plane(frame, board, intrinsics, evidence, cancel, limits)
     except (cv2.error, QhullError, np.linalg.LinAlgError):
         details = (
             diagnostic(

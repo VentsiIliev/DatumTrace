@@ -137,8 +137,8 @@ def test_holdout_error_gates_keep_fit_failed_and_clear_verification(
     rms = np.linalg.norm(errors) / np.sqrt(len(errors))
     worst_id = values["plane"]["holdout_ids"][int(np.argmax(errors))]
     assert result.diagnostics[0].message == (
-        f"Plane hold-out RMS {rms:.4f} mm (limit 0.10 mm). "
-        f"Maximum residual {max(errors):.4f} mm (limit 0.25 mm) "
+        f"Plane hold-out RMS {rms:.4f} mm (limit 0.1000 mm). "
+        f"Maximum residual {max(errors):.4f} mm (limit 0.2500 mm) "
         f"at board corner ID {worst_id}."
     )
     if which == "rms":
@@ -149,6 +149,17 @@ def test_holdout_error_gates_keep_fit_failed_and_clear_verification(
         assert rms <= 0.10
     assert values["plane"]["H"] is None
     assert values["plane"]["hull_mm"] is None
+
+    limits = app.PlaneLimits(holdout_rms_mm=0.25, holdout_max_mm=0.50)
+    passing = app.calibrate_plane(frame, profile, SETUP, limits=limits)
+    assert passing.status == "success" and passing.profile is not None
+    assert app.decode_contract(app.Slot.CALIBRATION, passing.profile.data) == app.Ok(
+        passing.profile
+    )
+    altered = passing.profile.as_dict()
+    assert altered["plane"]["limits"]["holdout_max_mm"] == 0.50
+    del altered["plane"]["limits"]
+    assert isinstance(app.encode_contract(app.Slot.CALIBRATION, altered), app.Failure)
 
 
 def test_clustered_inliers_fail_even_with_enough_total_inliers(
@@ -241,7 +252,7 @@ def test_plane_refuses_an_inverse_pole_inside_the_training_hull(
     inverse = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, -120.0]])
     monkeypatch.setattr(
         "datumtrace.calibration.plane._fit",
-        lambda pixels, measured, cancel: (
+        lambda pixels, measured, cancel, inlier_threshold: (
             np.linalg.inv(inverse),
             list(range(len(pixels))),
         ),
