@@ -170,7 +170,7 @@ def test_clustered_inliers_fail_even_with_enough_total_inliers(
     monkeypatch.setattr(CharucoTarget, "detect", lambda self, frame: clustered)
     result = app.calibrate_plane(frame, profile, SETUP)
     assert result.status == "failed"
-    assert "quadrant coverage" in result.diagnostics[0].message
+    assert "Inlier quadrant coverage is 3/4" in result.diagnostics[0].message
 
 
 def test_projective_pole_checks_are_scale_independent():

@@ -30,6 +30,7 @@ from datumtrace.project.wire import (
 )
 
 _INLIER_LIMIT = 0.25
+_MIN_INLIERS = 24
 _HOLDOUT_RMS_LIMIT_MM = 0.10
 _HOLDOUT_MAX_LIMIT_MM = 0.25
 _MAX_SAMPLES = 4096
@@ -188,13 +189,14 @@ def _measure_plane(
     matrix, indices = _fit(pixels[train], measured[train], cancel)
     inliers = [train[index] for index in indices]
     evidence["inlier_ids"] = [corners.ids[index] for index in inliers]
-    if (
-        len(inliers) < 24
-        or 5 * len(inliers) < 4 * len(train)
-        or len(_quadrants(measured[inliers], board)) != 4
-    ):
+    quadrant_count = len(_quadrants(measured[inliers], board))
+    minimum = max(_MIN_INLIERS, (4 * len(train) + 4) // 5)
+    if len(inliers) < minimum or quadrant_count != 4:
+        fraction = len(inliers) / len(train)
         raise ValueError(
-            "Plane inliers must meet count, fraction and quadrant coverage requirements."
+            f"{len(inliers)} of {len(train)} training corners are inliers ({fraction:.1%}). "
+            f"At least {minimum} are required (80% and at least {_MIN_INLIERS} corners). "
+            f"Inlier quadrant coverage is {quadrant_count}/4. All four are required."
         )
     hull = measured[inliers][ConvexHull(measured[inliers]).vertices]
     first = min(range(len(hull)), key=lambda index: tuple(hull[index]))
