@@ -396,7 +396,14 @@ def test_calibration_wizard_uses_board_fields_and_saves_live_views(
     store = ProjectStore.create(tmp_path / "workspace", created_at=datetime.now(UTC))
     worker = SingleWorker()
     wizard = CalibrationWizard(
-        store, worker, 0, camera_device=device, live_camera=opened.value
+        store,
+        worker,
+        0,
+        camera_device=device,
+        live_camera=opened.value,
+        preferences=QSettings(
+            str(tmp_path / "board-settings.ini"), QSettings.Format.IniFormat
+        ),
     )
     wizard.show()
 
@@ -468,6 +475,15 @@ def test_calibration_wizard_uses_board_fields_and_saves_live_views(
             for path in wizard._capture_dir.glob("*/*.png")
         )
         assert store.snapshot().revision == 0
+        wizard.reject()
+        restored_settings = QSettings(
+            str(tmp_path / "board-settings.ini"), QSettings.Format.IniFormat
+        )
+        reopened = CalibrationWizard(store, worker, 0, preferences=restored_settings)
+        try:
+            assert reopened._board_fields.document() == declared
+        finally:
+            reopened.reject()
     finally:
         wizard.close()
         worker.close()

@@ -33,6 +33,11 @@ uncompressed stream with a new session identity. Capture and live calibration
 require that measurement stream. Show the negotiated preview format and any
 fallback to the uncompressed mode.
 
+The operator can save and apply Calibration and Part capture control presets
+for the current uncompressed mode. Presets verify the applied controls after
+fresh frames. Changes start a new acquisition session. The calibration and
+Work Area compatibility checks still apply to measurements.
+
 Use the host's default UI font, a monospaced font for coordinates and hashes and a minimum 13 px logical base size on the reference layout. Provide neutral light and dark palettes. In both themes use distinct foreground, panel, selected, warning, error and stale states. All interactive controls have text labels or accessible names. Keep text contrast ≥4.5:1 and indicate warning, error and stale status with text as well as color. Preserve focus on the initiating control unless a dialog opens; return focus when it closes. Use native dialogs for opening/saving when supported.
 
 ## Viewports and Work Area
@@ -61,7 +66,7 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 ## Wizard steps
 
 1. **Camera and setup.** Read the device and mode of the current camera capture, or use the saved camera configuration. Show effective readbacks and allow a fresh read after changes or report import for offline setup. Continue only on supported session configuration and explicit fixed-control confirmation where required.
-2. **Board views.** Enter the measured counts, X/Y pitches, marker side, printed dictionary and measurement ID, or import a board definition. Show a live camera view and separate training and hold-out capture actions and counts. Keep originals if a view is removed from the selected set. Existing folders are supported for offline fitting. Freeze hold-out assignment before fitting.
+2. **Board views.** Enter the measured counts, X/Y pitches, marker side, printed dictionary and measurement ID, or import a board definition. Restore the last valid board definition for the workspace on reopen. Show a live camera view and separate training and hold-out capture actions and counts. Keep originals if a view is removed from the selected set. Existing folders are supported for offline fitting. Freeze hold-out assignment before fitting and show missing coverage on this page if the fit fails.
 3. **Intrinsics review.** Display aggregate training/hold-out RMS and gate status. Failed fit shows evidence and returns to collection.
 4. **Plane mapping.** Capture or browse to the board frame, show accepted corners, withheld corners, hull and residuals. Record board-plane offset and pose. A pose change invalidates the appropriate selection.
 5. **Reference verification.** Enter or import the independently measured rectangle dimensions and capture or browse to its image. A reference captured in the wizard uses the current camera session. Show measured/declared feature and deviation. Save accepted profile only on successful verification.

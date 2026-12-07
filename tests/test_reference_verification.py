@@ -340,7 +340,14 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         menu, value = window._camera_panel._control_fields["auto_exposure"]
         assert menu.currentText() == "Manual Mode" and value == 1
         assert [menu.itemData(index) for index in range(menu.count())] == [1, 3]
+        window._camera_panel._save_preset.click()
+        until(window._camera_panel._apply_preset.isEnabled)
+        snapshot_before_capture = window._camera_panel.live_camera.session_id
+        window._camera_panel._apply_preset.click()
+        until(lambda: "already matches" in window._camera_panel._preset_status.text())
+        assert window._camera_panel.live_camera.session_id == snapshot_before_capture
         window._camera_panel._settings_window.reject()
+        until(window._capture_button.isEnabled)
         window._capture_button.click()
         until(
             lambda: (
@@ -411,7 +418,32 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
             )
         )
         assert window._camera_panel.live_camera.session_id != session_id
+        configured_id = window._camera_panel.live_camera.session_id
+        window._camera_panel._preset_role.setCurrentIndex(1)
+        assert not window._camera_panel._apply_preset.isEnabled()
+        window._camera_panel._save_preset.click()
+        until(window._camera_panel._apply_preset.isEnabled)
+        window._camera_panel._preset_role.setCurrentIndex(0)
+        window._camera_panel._apply_preset.click()
+        until(
+            lambda: (
+                "Applied Calibration preset"
+                in window._camera_panel._preset_status.text()
+            )
+        )
+        assert window._camera_panel._control_fields["gain"][1] == 4
+        assert window._camera_panel.live_camera.session_id != configured_id
+        window._camera_panel._preset_role.setCurrentIndex(1)
+        window._camera_panel._apply_preset.click()
+        until(
+            lambda: (
+                "Applied Part capture preset"
+                in window._camera_panel._preset_status.text()
+            )
+        )
+        assert window._camera_panel._control_fields["gain"][1] == 5
         window._camera_panel._settings_window.reject()
+        until(window._capture_button.isEnabled)
         window._capture_button.click()
         until(
             lambda: (

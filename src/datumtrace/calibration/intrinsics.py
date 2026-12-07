@@ -365,9 +365,19 @@ def calibrate_intrinsics(
 
         if fit is None:
             raise _FitFailure("No training fit was obtained.")
-        if len(_coverage(accepted, camera.image_size)) != 9:
+        covered = _coverage(accepted, camera.image_size)
+        if len(covered) != 9:
+            rows = ("top", "middle", "bottom")
+            columns = ("left", "center", "right")
+            missing = [
+                f"{row} {column}"
+                for y, row in enumerate(rows)
+                for x, column in enumerate(columns)
+                if (x, y) not in covered
+            ]
             raise _FitFailure(
-                "Retained training corners must cover all nine image cells."
+                "Retained training corners must cover all nine image cells. "
+                f"Capture more training views with corners in: {', '.join(missing)}."
             )
         if len(holdout) != _HOLDOUT_COUNT:
             raise _FitFailure("Supply exactly five independent hold-out images.")

@@ -234,6 +234,7 @@ def test_clustered_training_fails_coverage_before_holdout(projected):
     assert outcome.profile is not None
     assert outcome.diagnostics[0].code == "CALIBRATION_QUALITY"
     assert "nine image cells" in outcome.diagnostics[0].message
+    assert "top right" in outcome.diagnostics[0].message
     assert inspected == [frame.image_sha256 for frame in training]
 
 

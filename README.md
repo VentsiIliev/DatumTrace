@@ -49,6 +49,14 @@ focus or white balance, switch its automatic control to **Off** and apply that
 change first. The dialog rereads the camera and exposes the manual value when
 the driver makes it available.
 
+In an uncompressed measurement session, use **Camera preset** to save separate
+**Calibration** and **Part capture** control settings. Set the physical camera
+controls, apply them, then choose **Save current controls** for the selected
+preset. **Apply preset** restores the saved settings for that camera and mode
+and verifies the readbacks after fresh frames. If values change, verify the new
+session before converting. Part capture still requires controls compatible with
+the saved calibration.
+
 Use **Setup → Calibrate…** for the measured board and reference procedure.
 The wizard reads the live camera settings and also supports importing an
 offline diagnostics report. In **Board views**, enter the number of printed
@@ -58,7 +66,9 @@ capture at least 25 training views and five separate hold-out views across
 different positions and tilts. Capture the plane board and independently
 measured reference in their own steps. The wizard saves each full-resolution
 image under the workspace's `calibration-captures/` folder. Import controls are
-available for existing definitions and images.
+available for existing definitions and images. The wizard restores the last
+valid board definition for this workspace. If training coverage fails, it lists
+the missing parts of the image on the Board Views page.
 
 **Setup → Work Area…** edits a frozen capture and
 records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)

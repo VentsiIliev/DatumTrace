@@ -4,7 +4,7 @@ import os
 import re
 import stat
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from fcntl import ioctl
 from pathlib import Path
@@ -21,6 +21,7 @@ from datumtrace.capture.model import CameraControls, Size, SourceCapture
 from datumtrace.capture.sources import grayscale8, snapshot_camera
 from datumtrace.capture.stats import RawPreviewStats, raw_preview_stats
 from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
+from datumtrace.project.wire import canonical_bytes, strict_json
 
 # Kernel control IDs are stable across v4l2-ctl naming changes.
 _FOCUS = 0x009A090A
@@ -132,6 +133,69 @@ class CameraDiagnostics:
     camera_controls: CameraControls
     capture: SourceCapture | None
     stats: RawPreviewStats | None
+
+
+@dataclass(frozen=True, slots=True)
+class CameraPreset:
+    device: str
+    image_size: Size
+    pixel_format: str
+    controls: tuple[tuple[str, int], ...]
+
+    def to_settings(self) -> str:
+        return canonical_bytes(asdict(self)).decode("utf-8")
+
+    @classmethod
+    def from_settings(cls, data: str) -> "CameraPreset":
+        try:
+            value = strict_json(data.encode("utf-8"))
+            device, size, pixel_format, entries = (
+                value["device"],
+                value["image_size"],
+                value["pixel_format"],
+                value["controls"],
+            )
+            if (
+                not isinstance(device, str)
+                or not device
+                or not isinstance(size, list)
+                or len(size) != 2
+                or any(
+                    type(dimension) is not int or dimension <= 0 for dimension in size
+                )
+                or not isinstance(pixel_format, str)
+                or pixel_format not in _RAW_FORMATS
+                or not isinstance(entries, list)
+                or not entries
+            ):
+                raise ValueError("Invalid camera preset values.")
+            controls: dict[str, int] = {}
+            for name, setting in entries:
+                if (
+                    not isinstance(name, str)
+                    or not re.fullmatch(r"\w+", name)
+                    or type(setting) is not int
+                    or name in controls
+                ):
+                    raise ValueError("Invalid camera preset control.")
+                controls[name] = setting
+            return cls(
+                device, (size[0], size[1]), pixel_format, tuple(controls.items())
+            )
+        except (
+            KeyError,
+            TypeError,
+            ValueError,
+            RecursionError,
+            OverflowError,
+        ) as error:
+            raise ContractError(
+                diagnostic(
+                    "INVALID_SCHEMA",
+                    "project",
+                    "The saved camera preset is invalid. Save the settings again.",
+                )
+            ) from error
 
 
 def parse_controls(output: str) -> tuple[ControlReadback, ...]:
@@ -415,6 +479,95 @@ class LiveCamera:
             None,
             None,
         )
+
+    def save_preset(self) -> CameraPreset:
+        if self.preview_only or self.pixel_format is None:
+            raise _unavailable(
+                self.device,
+                "Start an uncompressed measurement session to save a camera preset.",
+            )
+        setup = self.setup()
+        if any(
+            value is True
+            for name, value in asdict(setup.camera_controls).items()
+            if name.endswith("_auto")
+        ):
+            raise _unavailable(
+                self.device,
+                "Set autofocus, auto exposure and auto white balance to manual before saving a preset.",
+            )
+        controls = tuple(
+            (control.name, control.value)
+            for control in setup.controls
+            if control.value is not None and control_editable(control)
+        )
+        if not controls:
+            raise _unavailable(
+                self.device, "The camera has no adjustable controls available to save."
+            )
+        return CameraPreset(
+            str(self.device), self.image_size, self.pixel_format, controls
+        )
+
+    def apply_preset(self, preset: CameraPreset) -> CameraDiagnostics:
+        if self.preview_only or (
+            preset.device,
+            preset.image_size,
+            preset.pixel_format,
+        ) != (str(self.device), self.image_size, self.pixel_format):
+            raise _unavailable(
+                self.device,
+                "This preset belongs to a different camera or capture mode.",
+            )
+        controls = dict(preset.controls)
+        setup = self.setup()
+        before = {control.name: control.value for control in setup.controls}
+        manual_values = {_FOCUS_AUTO: 0, _EXPOSURE_AUTO: 1, _WHITE_BALANCE_AUTO: 0}
+        auto_names = {
+            control.name: manual_values[control.id]
+            for control in setup.controls
+            if control.id in manual_values
+        }
+        if any(
+            name in controls and controls[name] != manual
+            for name, manual in auto_names.items()
+        ):
+            raise _unavailable(
+                self.device,
+                "Camera presets require fixed focus, exposure and white balance.",
+            )
+        modes = {
+            name: value
+            for name, value in controls.items()
+            if name in auto_names and before.get(name) != value
+        }
+        if modes:
+            setup = self.set_controls(modes)
+        effective = {control.name: control.value for control in setup.controls}
+        remaining = {
+            name: value
+            for name, value in controls.items()
+            if effective.get(name) != value
+        }
+        if remaining:
+            setup = self.set_controls(remaining)
+        if modes or remaining:
+            for _ in range(3):
+                try:
+                    self._read()
+                except (cv2.error, OSError) as error:
+                    raise _unavailable(
+                        self.device,
+                        "Could not read fresh frames after applying the preset.",
+                    ) from error
+            setup = self.setup()
+            verified = {control.name: control.value for control in setup.controls}
+            if any(verified.get(name) != value for name, value in controls.items()):
+                raise _unavailable(
+                    self.device,
+                    "The preset values did not remain fixed after the stream settled.",
+                )
+        return setup
 
     def set_controls(self, changes: Mapping[str, int]) -> CameraDiagnostics:
         available = {control.name: control for control in self.control_readbacks()}

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import TypeVar, cast
+from urllib.parse import quote
 from uuid import uuid4
 
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer  # type: ignore[import-not-found]
@@ -100,12 +101,15 @@ class CalibrationWizard(QDialog):
         camera_device: Path | None = None,
         camera_size: tuple[int, int] | None = None,
         live_camera: app.LiveCamera | None = None,
+        preferences: QSettings | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle("DatumTrace calibration")
         self.resize(1120 if live_camera is not None else 900, 700)
         self._worker = worker
         self._store = store
+        self._board_preferences = preferences
+        self._board_key = f"calibration_boards/{quote(str(store.root), safe='')}"
         self._revision = revision
         self._stage = 0
         self._camera_device = camera_device
@@ -146,6 +150,7 @@ class CalibrationWizard(QDialog):
 
         self._build_setup_page()
         self._build_board_page()
+        self._restore_board_definition()
         self._build_intrinsics_page()
         self._build_plane_page()
         self._build_reference_page()
@@ -375,6 +380,8 @@ class CalibrationWizard(QDialog):
         result = select_definition(self, slot, title)
         if isinstance(result, app.Ok):
             fields.populate(result.value)
+            if slot is app.Slot.BOARD:
+                self._remember_board_definition(result.value)
             self._status.setText(
                 "Definition loaded. Check the measurements before continuing."
             )
@@ -383,6 +390,30 @@ class CalibrationWizard(QDialog):
 
     def _show_failure(self, failure: app.Failure) -> None:
         self._status.setText(" · ".join(item.message for item in failure.diagnostics))
+
+    def _restore_board_definition(self) -> None:
+        if self._board_preferences is not None:
+            saved = str(self._board_preferences.value(self._board_key, ""))
+            if saved:
+                result = app.decode_contract(app.Slot.BOARD, saved.encode("utf-8"))
+                if isinstance(result, app.Ok):
+                    self._board_fields.populate(result.value)
+                    return
+        path = self._store.snapshot().asset_path("profile_path")
+        if path is not None:
+            profile = app.load_contract(app.Slot.CALIBRATION, path)
+            if isinstance(profile, app.Ok):
+                saved_board = app.encode_contract(
+                    app.Slot.BOARD, {"schema": 1, **profile.value.as_dict()["board"]}
+                )
+                if isinstance(saved_board, app.Ok):
+                    self._board_fields.populate(saved_board.value)
+
+    def _remember_board_definition(self, document: app.WireDocument) -> None:
+        if self._board_preferences is not None:
+            self._board_preferences.setValue(
+                self._board_key, document.data.decode("utf-8")
+            )
 
     def _remove_board_view(self, files: list[Path]) -> None:
         if files:
@@ -620,6 +651,9 @@ class CalibrationWizard(QDialog):
     def reject(self) -> None:
         if self._active_cancel is not None:
             self._active_cancel.set()
+        board = self._board_fields.document()
+        if isinstance(board, app.Ok):
+            self._remember_board_definition(board.value)
         super().reject()
 
     def _run_intrinsics(self) -> None:
@@ -634,6 +668,7 @@ class CalibrationWizard(QDialog):
         if isinstance(board_doc, app.Failure):
             self._show_failure(board_doc)
             return
+        self._remember_board_definition(board_doc.value)
         board_values = board_doc.value.as_dict()
         board_values.pop("schema")
         board = app.Board(**board_values)
@@ -692,7 +727,7 @@ class CalibrationWizard(QDialog):
                     f"Failed: {reasons or 'intrinsics gates not met'}"
                 )
                 self._status.setText(
-                    "Intrinsics gate failed. Review the evidence and collect replacement views."
+                    f"Intrinsics fit failed. {reasons or 'Check the board definition and replace unsuitable images.'}"
                 )
                 return
             self._profile = fit.profile
@@ -1565,6 +1600,7 @@ class MainWindow(QMainWindow):
             camera_device=Path(path) if path else None,
             camera_size=size,
             live_camera=live,
+            preferences=self._preferences,
         )
         panel = self._camera_panel
         if panel is not None and live is not None:

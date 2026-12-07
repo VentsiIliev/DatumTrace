@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar, cast
+from urllib.parse import quote
 
 from PySide6.QtCore import QSettings, Qt, QTimer, Signal  # type: ignore[import-not-found]
 from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
@@ -63,6 +64,8 @@ class CameraDialog(QDialog):
         self._request_settings_read = False
         self._start_measurement = False
         self._controls_pending: dict[str, int] | None = None
+        self._preset_pending: Callable[[], None] | None = None
+        self._preset_busy = False
         self.device = QComboBox(self)
         self.device.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -130,11 +133,29 @@ class CameraDialog(QDialog):
             self.setWindowFlags(Qt.WindowType.Widget)
             settings = QDialog(self)
             settings.setWindowTitle("Camera settings")
-            settings.resize(570, 600)
+            settings.resize(610, 680)
             self._settings_window = settings
             settings_layout = QVBoxLayout(settings)
             settings_layout.addLayout(self._form)
             settings_layout.addWidget(self.connect_button)
+            presets = QFormLayout()
+            self._preset_role = QComboBox(settings)
+            self._preset_role.addItem("Calibration", "calibration")
+            self._preset_role.addItem("Part capture", "capture")
+            self._preset_role.currentIndexChanged.connect(self._refresh_presets)
+            presets.addRow("Camera preset", self._preset_role)
+            preset_buttons = QHBoxLayout()
+            self._save_preset = QPushButton("Save current controls", settings)
+            self._save_preset.clicked.connect(self._queue_save_preset)
+            self._apply_preset = QPushButton("Apply preset", settings)
+            self._apply_preset.clicked.connect(self._queue_apply_preset)
+            preset_buttons.addWidget(self._save_preset)
+            preset_buttons.addWidget(self._apply_preset)
+            presets.addRow(preset_buttons)
+            self._preset_status = QLabel(settings)
+            self._preset_status.setWordWrap(True)
+            presets.addRow(self._preset_status)
+            settings_layout.addLayout(presets)
             self._readback_label = QLabel(
                 "Start the camera to read its controls.", settings
             )
@@ -151,6 +172,7 @@ class CameraDialog(QDialog):
             self.close_button.clicked.disconnect(self.reject)
             self.close_button.clicked.connect(settings.reject)
             self._control_fields: dict[str, tuple[QSpinBox | QComboBox, int]] = {}
+            self._refresh_presets()
             self.area_button.hide()
             self.capture_button.hide()
         else:
@@ -242,6 +264,7 @@ class CameraDialog(QDialog):
             and self.live_camera is not None
             and self._has_preview
             and self._capture_revision is None
+            and not self._preset_busy
             and not stopping
         )
         self.area_button.setEnabled(
@@ -329,6 +352,7 @@ class CameraDialog(QDialog):
             self._camera_error(self._diagnostics(result))
             return
         self._camera = result.value
+        self._refresh_presets()
         self._preferences.setValue("camera_device", str(result.value.device))
         self._preferences.setValue("camera_width", self.width_px.value())
         self._preferences.setValue("camera_height", self.height_px.value())
@@ -366,7 +390,102 @@ class CameraDialog(QDialog):
 
     @property
     def capture_pending(self) -> bool:
-        return self._capture_revision is not None
+        return self._capture_revision is not None or self._preset_busy
+
+    def _preset_key(self, camera: app.LiveCamera) -> str:
+        role = self._preset_role.currentData()
+        width, height = camera.image_size
+        device = quote(str(camera.device), safe="")
+        return f"camera_presets/{role}/{width}x{height}-{camera.pixel_format}/{device}"
+
+    def _refresh_presets(self) -> None:
+        if self._settings_window is None:
+            return
+        camera = self.live_camera
+        saved = camera is not None and self._preferences.contains(
+            self._preset_key(camera)
+        )
+        self._preset_role.setEnabled(not self._preset_busy)
+        self._save_preset.setEnabled(camera is not None and not self._preset_busy)
+        self._apply_preset.setEnabled(saved and not self._preset_busy)
+        self._save_preset.setText(
+            "Replace saved preset" if saved else "Save current controls"
+        )
+        if not self._preset_busy:
+            self._preset_status.setText(
+                "Start a measurement session to use presets."
+                if camera is None
+                else "Preset saved for this camera and mode."
+                if saved
+                else "No preset saved for this camera and mode."
+            )
+
+    def _begin_preset(self, operation: Callable[[], None]) -> None:
+        self._preset_busy = True
+        self._preset_pending = operation
+        self._preset_status.setText("Reading camera settings…")
+        self._apply_controls.setEnabled(False)
+        self._refresh_presets()
+        self._refresh_actions()
+
+    def _finish_preset(self, message: str) -> None:
+        self._preset_busy = False
+        self._refresh_presets()
+        self._preset_status.setText(message)
+
+    def _queue_save_preset(self) -> None:
+        camera = self.live_camera
+        if camera is None or self._preset_busy:
+            return
+        key, role = self._preset_key(camera), self._preset_role.currentText()
+
+        def finish(result: app.Result[app.CameraPreset]) -> None:
+            self._apply_controls.setEnabled(bool(self._control_fields))
+            if isinstance(result, app.Failure):
+                self._finish_preset(self._diagnostics(result))
+                return
+            self._preferences.setValue(key, result.value.to_settings())
+            self._finish_preset(f"Saved {role} preset from the camera readbacks.")
+
+        self._begin_preset(
+            lambda: self._submit(
+                lambda: app.contract_result(camera.save_preset),
+                finish,
+                obsolete=self._preset_obsolete,
+            )
+        )
+
+    def _queue_apply_preset(self) -> None:
+        camera = self.live_camera
+        if camera is None or self._preset_busy:
+            return
+        data = str(self._preferences.value(self._preset_key(camera), ""))
+        role = self._preset_role.currentText()
+        session = camera.session_id
+
+        def finish(result: app.Result[app.CameraDiagnostics]) -> None:
+            self._write_controls_finished(result)
+            if isinstance(result, app.Failure):
+                self._finish_preset(self._diagnostics(result))
+                return
+            self._finish_preset(
+                f"Applied {role} preset. Verify the new session before converting."
+                if camera.session_id != session
+                else f"The camera already matches the {role} preset."
+            )
+
+        self._begin_preset(
+            lambda: self._submit(
+                lambda: app.contract_result(
+                    lambda: camera.apply_preset(app.CameraPreset.from_settings(data))
+                ),
+                finish,
+                obsolete=self._preset_obsolete,
+            )
+        )
+
+    def _preset_obsolete(self) -> None:
+        self._finish_preset("The workspace changed. Read the camera settings again.")
 
     def open_settings(self) -> None:
         if self._settings_window is not None:
@@ -434,7 +553,7 @@ class CameraDialog(QDialog):
         self._apply_controls.setEnabled(bool(self._control_fields))
 
     def _write_controls(self) -> None:
-        if self._active_camera is None:
+        if self._active_camera is None or self._preset_busy:
             return
         changes: dict[str, int] = {}
         for name, (field, before) in self._control_fields.items():
@@ -552,6 +671,8 @@ class CameraDialog(QDialog):
                 return
         if self._exit_requested or self._disconnecting:
             self._edit_pending = False
+            self._preset_pending = None
+            self._preset_busy = False
             self._capture_revision = None
             if self._camera is not None:
                 camera, self._camera = self._camera, None
@@ -572,6 +693,7 @@ class CameraDialog(QDialog):
                         "Start the camera to read its controls."
                     )
                     self._apply_controls.setEnabled(False)
+                    self._refresh_presets()
                 if self._start_measurement:
                     self._start_measurement = False
                     self._open_camera(fast=False)
@@ -588,6 +710,9 @@ class CameraDialog(QDialog):
                     ),
                     self._write_controls_finished,
                 )
+        elif self._preset_pending is not None:
+            operation, self._preset_pending = self._preset_pending, None
+            operation()
         elif self._edit_pending:
             self._edit_pending = False
             self._edit_on_frozen_capture()
