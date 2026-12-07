@@ -220,6 +220,8 @@ def test_desktop_operator_auto_preview_verifies_converts_and_exports(
 focus_absolute 0x009a090a (int) : min=0 max=255 step=1 default=10 value=10
 focus_automatic_continuous 0x009a090c (bool) : default=0 value=0
 auto_exposure 0x009a0901 (menu) : min=0 max=3 default=1 value=1
+    1: Manual Mode
+    3: Aperture Priority Mode
 exposure_time_absolute 0x009a0902 (int) : min=3 max=1000 step=1 default=40 value=40
 gain 0x00980913 (int) : min=0 max=255 step=1 default=4 value=4
 white_balance_temperature 0x0098091a (int) : min=2800 max=6500 step=1 default=4500 value=4500
@@ -233,6 +235,8 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         assert argv[:-1] == ["v4l2-ctl", "--device", str(device), "--set-ctrl"]
         name, value = argv[-1].split("=")
         writes.append((name, value))
+        if value == "6":
+            return CompletedProcess(argv, 1, stdout="", stderr="Invalid argument")
         controls = tuple(
             replace(item, value=int(value)) if item.name == name else item
             for item in controls
@@ -333,6 +337,9 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         until(lambda: "focus_absolute" in window._camera_panel._control_fields)
         field, value = window._camera_panel._control_fields["focus_absolute"]
         assert field.value() == value == 10
+        menu, value = window._camera_panel._control_fields["auto_exposure"]
+        assert menu.currentText() == "Manual Mode" and value == 1
+        assert [menu.itemData(index) for index in range(menu.count())] == [1, 3]
         window._camera_panel._settings_window.reject()
         window._capture_button.click()
         until(
@@ -384,11 +391,22 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         window._camera_settings()
         until(window._camera_panel._apply_controls.isEnabled)
         gain, _ = window._camera_panel._control_fields["gain"]
+        gain.setValue(6)
+        window._camera_panel._apply_controls.click()
+        until(
+            lambda: (
+                "Could not set gain: Invalid argument"
+                in window._camera_panel._readback_label.text()
+            )
+        )
+        assert window._camera_panel._apply_controls.isEnabled()
+        gain, original = window._camera_panel._control_fields["gain"]
+        assert gain.value() == original == 4
         gain.setValue(5)
         window._camera_panel._apply_controls.click()
         until(
             lambda: (
-                writes == [("gain", "5")]
+                writes == [("gain", "6"), ("gain", "5")]
                 and window._camera_panel._control_fields["gain"][1] == 5
             )
         )

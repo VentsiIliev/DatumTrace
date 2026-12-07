@@ -255,6 +255,7 @@ class ControlReadback:
     default: int | None
     value: int | None
     flags: tuple[str, ...]
+    choices: tuple[tuple[int, str], ...] = ()
 
 @dataclass(frozen=True, slots=True)
 class CameraDiagnostics:

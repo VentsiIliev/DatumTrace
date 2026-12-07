@@ -15,7 +15,7 @@ Work Area editing. Persist splitter sizes and theme as local UI preferences.
 | Screen | Content in reading and tab order |
 | --- | --- |
 | Operator workspace | Shared pane for live feed and last capture, Back to live view, DXF preview after conversion, Capture/Convert/Export, and operation status. |
-| Camera settings | Available V4L2 devices, explicit path fallback, requested image size, negotiated mode, actual control values, and explicit Apply for supported controls. |
+| Camera settings | Available V4L2 devices, path fallback, requested image size, negotiated mode, actual control values, and driver-advertised menu choices. Apply rereads the actual values and identifies any rejected setting. |
 | Work Area dialog | Mode selector, frozen source viewport, zoom/fit actions, pixel/metric bounds, validity status, Reset, Cancel and Apply. Show the outside shade and safety band with separate patterns/colors. |
 | Calibration wizard | Stage list, current pane, evidence summary, Back/Next or stage action, Cancel. Final Save requires verified state. Camera and reference actions have explicit source/pose controls. |
 | Archived export dialog | Path and Browse, target and origin, topology and geometry summary, diagnostics, review action, Cancel and Export. Show explicit overwrite confirmation before submit. |

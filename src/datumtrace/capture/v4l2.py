@@ -4,7 +4,7 @@ import os
 import re
 import stat
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from fcntl import ioctl
 from pathlib import Path
@@ -34,6 +34,7 @@ _WHITE_BALANCE_AUTO = 0x0098090C
 _CONTROL = re.compile(r"^\s*(\w+)\s+(0x[0-9a-fA-F]+)\s+\(([^)]+)\)\s*:\s*(.*)$")
 _INTEGER_ATTRIBUTE = re.compile(r"\b(min|max|step|default|value)=(-?\d+)(?=\s|$)")
 _FLAGS = re.compile(r"\bflags=(.*)$")
+_MENU_ITEM = re.compile(r"^\s+(\d+):\s+(.+?)\s*$")
 _RAW_FORMATS = frozenset(
     {"YUYV", "UYVY", "GREY", "RGB3", "BGR3", "NV12", "NV21", "YU12", "YV12"}
 )
@@ -102,12 +103,14 @@ class ControlReadback:
     default: int | None
     value: int | None
     flags: tuple[str, ...]
+    choices: tuple[tuple[int, str], ...] = ()
 
 
 def control_editable(control: ControlReadback) -> bool:
     return (
         control.kind in {"int", "bool", "menu", "intmenu"}
         and control.value is not None
+        and (control.kind not in {"menu", "intmenu"} or bool(control.choices))
         and not {
             "inactive",
             "disabled",
@@ -132,11 +135,18 @@ class CameraDiagnostics:
 
 
 def parse_controls(output: str) -> tuple[ControlReadback, ...]:
-    controls = []
+    controls: list[ControlReadback] = []
+    choices: list[tuple[int, str]] = []
     for line in output.splitlines():
         match = _CONTROL.fullmatch(line)
         if not match:
+            item = _MENU_ITEM.fullmatch(line)
+            if item and controls and controls[-1].kind in {"menu", "intmenu"}:
+                choices.append((int(item[1]), item[2]))
             continue
+        if choices:
+            controls[-1] = replace(controls[-1], choices=tuple(choices))
+            choices.clear()
         name, control_id, kind, attributes = match.groups()
         values = {
             key: int(value) for key, value in _INTEGER_ATTRIBUTE.findall(attributes)
@@ -157,13 +167,15 @@ def parse_controls(output: str) -> tuple[ControlReadback, ...]:
                 else tuple(flag.strip() for flag in flags[1].split(",")),
             )
         )
+    if choices:
+        controls[-1] = replace(controls[-1], choices=tuple(choices))
     return tuple(controls)
 
 
 def _controls(device: Path) -> tuple[ControlReadback, ...]:
     try:
         result = run(
-            ["v4l2-ctl", "--device", str(device), "--list-ctrls"],
+            ["v4l2-ctl", "--device", str(device), "--list-ctrls-menus"],
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -395,6 +407,7 @@ class LiveCamera:
                 or type(value) is not int
                 or not minimum <= value <= maximum
                 or (value - minimum) % (control.step or 1)
+                or (control.choices and value not in dict(control.choices))
             ):
                 raise _unavailable(
                     self.device,
@@ -404,27 +417,38 @@ class LiveCamera:
             # Even a failed driver write can change part of a multi-control request.
             self.session_id = uuid4().hex
             node = _device_path(self.device)
-            try:
-                result = run(
-                    [
-                        "v4l2-ctl",
-                        "--device",
-                        str(node),
-                        "--set-ctrl",
-                        ",".join(f"{name}={value}" for name, value in changes.items()),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=False,
-                )
-                if result.returncode:
-                    raise OSError(
-                        result.stderr.strip() or "The camera rejected the settings."
+            for name, value in changes.items():
+                try:
+                    result = run(
+                        [
+                            "v4l2-ctl",
+                            "--device",
+                            str(node),
+                            "--set-ctrl",
+                            f"{name}={value}",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=False,
                     )
-            except (OSError, TimeoutExpired) as error:
-                raise _unavailable(self.device, str(error)) from error
-        return self.setup()
+                    if result.returncode:
+                        raise OSError(
+                            result.stderr.strip() or "The camera rejected the setting."
+                        )
+                except (OSError, TimeoutExpired) as error:
+                    raise _unavailable(
+                        self.device, f"Could not set {name.replace('_', ' ')}: {error}"
+                    ) from error
+        setup = self.setup()
+        effective = {control.name: control.value for control in setup.controls}
+        for name, value in changes.items():
+            if effective.get(name) != value:
+                raise _unavailable(
+                    self.device,
+                    f"The driver did not read back the requested {name.replace('_', ' ')} value.",
+                )
+        return setup
 
     def _read(self) -> NDArray[np.integer | np.floating]:
         if self._camera is None:

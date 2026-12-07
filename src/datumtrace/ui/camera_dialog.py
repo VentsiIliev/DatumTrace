@@ -135,7 +135,7 @@ class CameraDialog(QDialog):
             settings_layout.addWidget(self.close_button)
             self.close_button.clicked.disconnect(self.reject)
             self.close_button.clicked.connect(settings.reject)
-            self._control_fields: dict[str, tuple[QSpinBox, int]] = {}
+            self._control_fields: dict[str, tuple[QSpinBox | QComboBox, int]] = {}
             self.area_button.hide()
             self.capture_button.hide()
         else:
@@ -318,20 +318,23 @@ class CameraDialog(QDialog):
             self._apply_controls.setEnabled(False)
             self._submit(lambda: app.contract_result(camera.setup), self._show_controls)
 
-    def _show_controls(self, result: app.Result[app.CameraDiagnostics]) -> None:
+    def _show_controls(
+        self, result: app.Result[app.CameraDiagnostics], *, write_error: str = ""
+    ) -> None:
+        if isinstance(result, app.Failure):
+            self._readback_label.setText(
+                " ".join(filter(None, (write_error, self._diagnostics(result))))
+            )
+            return
         self._control_fields.clear()
         panel = QWidget()
         controls = QFormLayout(panel)
         self._control_scroll.setWidget(panel)
-        if isinstance(result, app.Failure):
-            self._readback_label.setText(self._diagnostics(result))
-            return
         width, height = result.value.image_size
-        self._readback_label.setText(
-            f"Current mode: {width} × {height} px · {result.value.pixel_format}"
-            if result.value.controls
-            else f"Current mode: {width} × {height} px · Camera control readbacks unavailable."
-        )
+        mode = f"Current mode: {width} × {height} px · {result.value.pixel_format}"
+        if not result.value.controls:
+            mode += " · Camera control readbacks unavailable."
+        self._readback_label.setText(f"{mode}\n{write_error}" if write_error else mode)
         for control in result.value.controls:
             name = control.name.replace("_", " ").capitalize()
             if not app.control_editable(control) or control.value is None:
@@ -343,15 +346,28 @@ class CameraDialog(QDialog):
                     ),
                 )
                 continue
-            minimum, maximum = (
-                (0, 1) if control.kind == "bool" else (control.minimum, control.maximum)
+            field: QSpinBox | QComboBox
+            choices = (
+                ((0, "Off"), (1, "On")) if control.kind == "bool" else control.choices
             )
-            if minimum is None or maximum is None:
-                continue
-            field = QSpinBox(panel)
-            field.setRange(minimum, maximum)
-            field.setSingleStep(control.step or 1)
-            field.setValue(control.value)
+            if choices:
+                field = QComboBox(panel)
+                for value, label in choices:
+                    field.addItem(label, value)
+                index = field.findData(control.value)
+                if index < 0:
+                    controls.addRow(
+                        name, QLabel(f"Unrecognized value ({control.value})", panel)
+                    )
+                    continue
+                field.setCurrentIndex(index)
+            else:
+                if control.minimum is None or control.maximum is None:
+                    continue
+                field = QSpinBox(panel)
+                field.setRange(control.minimum, control.maximum)
+                field.setSingleStep(control.step or 1)
+                field.setValue(control.value)
             controls.addRow(name, field)
             self._control_fields[control.name] = (field, control.value)
         self._apply_controls.setEnabled(bool(self._control_fields))
@@ -359,22 +375,40 @@ class CameraDialog(QDialog):
     def _write_controls(self) -> None:
         if self.live_camera is None:
             return
-        self._controls_pending = {
-            name: field.value()
-            for name, (field, before) in self._control_fields.items()
-            if field.value() != before
-        }
+        changes: dict[str, int] = {}
+        for name, (field, before) in self._control_fields.items():
+            value = (
+                field.value()
+                if isinstance(field, QSpinBox)
+                else cast(int, field.currentData())
+            )
+            if value != before:
+                changes[name] = value
+        if not changes:
+            return
+        self._controls_pending = changes
         self._apply_controls.setEnabled(False)
 
     def _write_controls_finished(
         self, result: app.Result[app.CameraDiagnostics]
     ) -> None:
-        self._show_controls(result)
         if isinstance(result, app.Failure):
+            camera = self.live_camera
+            message = self._diagnostics(result)
             self.status.setText(
-                "Camera control change failed. Recheck the device settings and verify the session."
+                "A camera setting was rejected. Check the current values before verifying the session."
             )
+            if camera is not None:
+                self._submit(
+                    lambda: app.contract_result(camera.setup),
+                    lambda refreshed: self._show_controls(
+                        refreshed, write_error=message
+                    ),
+                )
+            else:
+                self._show_controls(result)
         else:
+            self._show_controls(result)
             self.status.setText(
                 "Camera controls read. Verify the session again after any changes."
             )

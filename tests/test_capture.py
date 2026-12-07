@@ -27,7 +27,9 @@ User Controls
 
 Camera Controls
               auto_exposure 0x009a0901 (menu) : min=0 max=3 default=3 value=1 (Manual Mode)
-     exposure_time_absolute 0x009a0902 (int)  : min=3 max=2047 step=1 default=40 value=40
+                                  1: Manual Mode
+                                  3: Aperture Priority Mode
+    exposure_time_absolute 0x009a0902 (int)  : min=3 max=2047 step=1 default=40 value=40
              focus_absolute 0x009a090a (int)  : min=0 max=255 step=1 default=16 flags=inactive
    focus_automatic_continuous 0x009a090c (bool) : default=0 value=0
 """
@@ -72,7 +74,7 @@ def fake_camera(monkeypatch):
     monkeypatch.setattr(cv2, "VideoCapture", lambda path, backend: camera)
 
     def controls(command, **kwargs):
-        assert command == ["v4l2-ctl", "--device", "/dev/video42", "--list-ctrls"]
+        assert command == ["v4l2-ctl", "--device", "/dev/video42", "--list-ctrls-menus"]
         assert kwargs["timeout"] == 5
         return CompletedProcess(command, 0, stdout=V4L2_CONTROLS)
 
@@ -530,3 +532,21 @@ def test_list_cameras_uses_per_node_capabilities_and_prefers_stable_alias(
         app.CameraDevice(alias, "USB Camera"),
         app.CameraDevice(dev / "video2", "Other Camera"),
     )
+
+
+def test_live_camera_rejects_unadvertised_menu_value_before_driver_write(fake_camera):
+    result = app.open_live_camera(Path("/dev/video42"))
+    assert isinstance(result, app.Ok)
+    camera = result.value
+    try:
+        control = next(
+            item for item in camera.setup().controls if item.name == "auto_exposure"
+        )
+        assert control.choices == ((1, "Manual Mode"), (3, "Aperture Priority Mode"))
+        session_before = camera.session_id
+        changed = app.contract_result(lambda: camera.set_controls({"auto_exposure": 2}))
+        assert isinstance(changed, app.Failure)
+        assert "auto_exposure" in changed.diagnostics[0].message
+        assert camera.session_id == session_before
+    finally:
+        camera.close()

@@ -37,6 +37,11 @@ controls** to send edits to the device and read back the result. A control
 marked unavailable or inactive is shown without an editor. The camera driver
 determines which settings persist after a disconnect.
 
+Menu controls show only the options advertised by the driver. To set manual
+focus or white balance, switch its automatic control to **Off** and apply that
+change first. The dialog rereads the camera and exposes the manual value when
+the driver makes it available.
+
 Use **Setup → Calibrate…** for the measured board and reference procedure.
 The wizard reads the live camera settings and also supports importing an
 offline diagnostics report. **Setup → Work Area…** edits a frozen capture and
