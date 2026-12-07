@@ -356,3 +356,119 @@ def test_camera_dialog_previews_saves_freezes_and_releases(
                 camera_dialog.reject()
                 until(lambda active=camera_dialog: not active.isVisible())
         window.close()
+
+
+def test_calibration_wizard_uses_board_fields_and_saves_live_views(
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from time import monotonic, sleep
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QPixmap
+
+    from datumtrace import app
+    from datumtrace.capture import v4l2
+
+    device = Path("/dev/video42")
+    monkeypatch.setattr(v4l2, "_device_path", lambda _: device)
+    monkeypatch.setattr(v4l2, "_controls", lambda _: ())
+
+    class Stream:
+        def isOpened(self):
+            return True
+
+        def get_properties(self):
+            return {
+                "width": 64,
+                "height": 48,
+                "fourcc": int.from_bytes(b"YUYV", "little"),
+                "backend_name": "V4L2",
+            }
+
+        def capture(self):
+            return np.full((48, 64), 210, np.uint8)
+
+        def close(self):
+            pass
+
+    opened = app.open_live_camera(device, open_camera=lambda *_: Stream())
+    assert isinstance(opened, app.Ok)
+    store = ProjectStore.create(tmp_path / "workspace", created_at=datetime.now(UTC))
+    worker = SingleWorker()
+    wizard = CalibrationWizard(
+        store, worker, 0, camera_device=device, live_camera=opened.value
+    )
+    wizard.show()
+
+    def until(check):
+        deadline = monotonic() + 4
+        while not check() and monotonic() < deadline:
+            qt_app.processEvents()
+            sleep(0.01)
+        assert check(), wizard._status.text()
+
+    try:
+        until(lambda: wizard._future is None)
+        wizard._fixed_controls.setChecked(True)
+        wizard._next.click()
+        assert wizard._stage == 1
+        assert wizard._live_preview.isVisible()
+        assert not wizard._use_saved_views.isChecked()
+        preview = QPixmap(64, 48)
+        preview.fill(Qt.GlobalColor.gray)
+        wizard.show_live_preview(preview)
+        assert not wizard._live_preview.pixmap().isNull()
+
+        board = wizard._board_fields
+        assert isinstance(board.document(), app.Failure)
+        board.columns.setValue(12)
+        board.rows.setValue(9)
+        board.pitch_x.setValue(20.012)
+        board.pitch_y.setValue(19.997)
+        board.marker.setValue(15)
+        board.dictionary.setCurrentText("DICT_5X5_100")
+        board.measurement.setText("pitch-test")
+        declared = board.document()
+        assert isinstance(declared, app.Ok)
+        assert declared.value.as_dict()["square_y_mm"] == pytest.approx(19.997)
+
+        wizard._capture_training.click()
+        until(lambda: len(wizard._training_captures) == 1)
+        original = wizard._training_captures[0]
+        wizard._capture_holdout.click()
+        until(lambda: len(wizard._holdout_captures) == 1)
+        holdout = wizard._holdout_captures[0]
+        assert original.parent.name == "training" and holdout.parent.name == "holdout"
+        assert original.is_file() and holdout.is_file()
+        wizard._next.click()
+        assert "exactly 5 hold-out views" in wizard._status.text()
+        wizard._undo_training.click()
+        assert original.is_file() and not wizard._training_captures
+
+        wizard._stage = 3
+        wizard._show_stage()
+        wizard._capture_plane.click()
+        until(lambda: bool(wizard._plane_image.text()))
+        assert Path(wizard._plane_image.text()).parent.name == "plane"
+
+        wizard._stage = 4
+        wizard._show_stage()
+        wizard._capture_reference.click()
+        until(lambda: bool(wizard._reference_image.text()))
+        assert Path(wizard._reference_image.text()).parent.name == "reference"
+        assert wizard._session_id.text() == opened.value.session_id
+        reference = wizard._reference_fields
+        reference.reference_id.setText("reference-test")
+        reference.length.setValue(30)
+        reference.short_side.setValue(20)
+        reference.measurement.setText("instrument-test")
+        assert isinstance(reference.document(), app.Ok)
+        assert all(
+            path.read_bytes().startswith(b"\x89PNG")
+            for path in wizard._capture_dir.glob("*/*.png")
+        )
+        assert store.snapshot().revision == 0
+    finally:
+        wizard.close()
+        worker.close()
+        opened.value.close()

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar, cast
 
-from PySide6.QtCore import QSettings, Qt, QTimer  # type: ignore[import-not-found]
+from PySide6.QtCore import QSettings, Qt, QTimer, Signal  # type: ignore[import-not-found]
 from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
 from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QComboBox,
@@ -27,6 +27,8 @@ T = TypeVar("T")
 
 
 class CameraDialog(QDialog):
+    preview_ready = Signal(QPixmap)
+
     def __init__(
         self,
         worker: app.SingleWorker,
@@ -447,7 +449,9 @@ class CameraDialog(QDialog):
         image = QImage(
             result.value.gray8, width, height, width, QImage.Format.Format_Grayscale8
         ).copy()
-        self.preview.show_image(QPixmap.fromImage(image))
+        pixmap = QPixmap.fromImage(image)
+        self.preview.show_image(pixmap)
+        self.preview_ready.emit(pixmap)
         self._has_preview = True
 
     def _capture_finished(

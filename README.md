@@ -44,7 +44,16 @@ the driver makes it available.
 
 Use **Setup → Calibrate…** for the measured board and reference procedure.
 The wizard reads the live camera settings and also supports importing an
-offline diagnostics report. **Setup → Work Area…** edits a frozen capture and
+offline diagnostics report. In **Board views**, enter the number of printed
+squares in each direction, the measured X and Y square pitches, the ArUco marker
+side and dictionary, and the measurement record ID. Use the live preview to
+capture at least 25 training views and five separate hold-out views across
+different positions and tilts. Capture the plane board and independently
+measured reference in their own steps. The wizard saves each full-resolution
+image under the workspace's `calibration-captures/` folder. Import controls are
+available for existing definitions and images.
+
+**Setup → Work Area…** edits a frozen capture and
 records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)
 and [Work Area](docs/specs/15-work-area.md) describe the checks.
 

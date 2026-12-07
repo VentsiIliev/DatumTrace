@@ -11,7 +11,7 @@ from typing import Literal
 from datumtrace.app_jobs import JobOutcome, JobToken, SingleWorker
 from datumtrace.calibration import intrinsics, plane
 from datumtrace.calibration import reference as reference_calibration
-from datumtrace.calibration.charuco import Board
+from datumtrace.calibration.charuco import Board, board_dictionaries
 from datumtrace.calibration.intrinsics import CalibrationResult, CancelCheck
 from datumtrace.calibration.plane import PlaneSetup
 from datumtrace.calibration.reference import Reference
@@ -194,12 +194,14 @@ __all__ = [
     "WorkspaceConversion",
     "analyze_pixels",
     "attest_file_capture",
+    "board_dictionaries",
     "boundary_contact",
     "build_export_report",
     "calibrate_intrinsics",
     "calibrate_plane",
     "calibration_digest",
     "canonicalize_metric_rings",
+    "capture_calibration_image",
     "capture_record",
     "check_capture_evidence",
     "check_work_area_binding",
@@ -431,9 +433,12 @@ def protect_export_paths(
 ) -> None:
     """Reject project storage, input aliases and unsuitable publication paths."""
     protected_paths = [source.resolve()]
-    storage = None
+    storage: tuple[Path, ...] = ()
     if project is not None:
-        storage = (project.root / "generations").resolve()
+        storage = tuple(
+            (project.root / folder).resolve()
+            for folder in ("generations", "calibration-captures")
+        )
         protected_paths.extend(
             (project.root / name).resolve()
             for name in ("manifest.json", ".project.lock")
@@ -447,7 +452,7 @@ def protect_export_paths(
     if any(
         path.is_symlink()
         or (path.exists() and not path.is_file())
-        or (storage is not None and path.resolve().is_relative_to(storage))
+        or any(path.resolve().is_relative_to(folder) for folder in storage)
         or any(
             path.resolve() == protected
             or (path.exists() and protected.exists() and path.samefile(protected))
@@ -817,6 +822,44 @@ def open_live_camera(
             )
         )
     return contract_result(lambda: LiveCamera(device, requested_size, open_camera))
+
+
+def capture_calibration_image(
+    camera: LiveCamera, expected: Camera, destination: Path
+) -> Result[SourceCapture]:
+    """Preserve a calibration original without replacing the operator capture."""
+
+    def acquire() -> SourceCapture:
+        setup = camera.setup()
+        if (
+            setup.device != expected.source_id
+            or setup.image_size != expected.image_size
+            or setup.camera_controls != expected.controls
+        ):
+            raise ContractError(
+                diagnostic(
+                    "STALE_CALIBRATION",
+                    "calibration",
+                    "Camera settings changed. Restore the original settings or restart calibration.",
+                )
+            )
+        source = camera.capture()
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ContractError(
+                diagnostic(
+                    "WRITE_FAILED", "export", str(error), artifact=str(destination)
+                )
+            ) from error
+        publication = atomic_publish(
+            destination, source.encoded_source, overwrite=False
+        )
+        if publication is not None:
+            raise ContractError(publication)
+        return source
+
+    return contract_result(acquire)
 
 
 def save_live_capture(

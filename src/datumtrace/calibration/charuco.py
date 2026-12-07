@@ -13,6 +13,14 @@ Points = NDArray[np.float64]
 MIN_CORNERS = 12
 
 
+def board_dictionaries() -> tuple[str, ...]:
+    return tuple(
+        name
+        for name in dir(cv2.aruco)
+        if name.startswith("DICT_") and type(getattr(cv2.aruco, name)) is int
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Board:
     squares_x: int

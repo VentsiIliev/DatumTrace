@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import TypeVar, cast
+from uuid import uuid4
 
 from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer  # type: ignore[import-not-found]
 from PySide6.QtGui import QImage, QPixmap  # type: ignore[import-not-found]
@@ -36,9 +37,13 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
 )  # type: ignore[import-not-found]
 
 from datumtrace import app
-from datumtrace.calibration.charuco import Board
 from datumtrace.project.generation import ProjectStore
 from datumtrace.project.wire import Slot, encode_document, read_document
+from datumtrace.ui.calibration_inputs import (
+    BoardFields,
+    ReferenceFields,
+    select_definition,
+)
 from datumtrace.ui.camera_dialog import CameraDialog
 from datumtrace.ui.export_dialog import ExportDialog
 from datumtrace.ui.image_preview import ImagePreview
@@ -98,7 +103,7 @@ class CalibrationWizard(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("DatumTrace calibration")
-        self.resize(900, 590)
+        self.resize(1120 if live_camera is not None else 900, 700)
         self._worker = worker
         self._store = store
         self._revision = revision
@@ -107,6 +112,16 @@ class CalibrationWizard(QDialog):
         self._camera_size = camera_size
         self._camera: app.Camera | None = None
         self._live_camera = live_camera
+        self._session_at_start = (
+            live_camera.session_id if live_camera is not None else None
+        )
+        self._capture_dir = store.root / "calibration-captures" / uuid4().hex
+        self._capture_setup: app.Camera | None = None
+        self._training_captures: list[Path] = []
+        self._holdout_captures: list[Path] = []
+        self._live_reference_path: Path | None = None
+        self._live_reference_hash: app.Digest | None = None
+        self.verified_live_session: str | None = None
         self._verified_reference: bytes | None = None
         self._profile: app.WireDocument | None = None
         self._verified_profile: app.WireDocument | None = None
@@ -136,7 +151,12 @@ class CalibrationWizard(QDialog):
         self._build_reference_page()
         layout = QVBoxLayout(self)
         layout.addWidget(self._stage_label)
-        layout.addWidget(self._pages, 1)
+        views = QHBoxLayout()
+        views.addWidget(self._pages, 3)
+        self._live_preview = ImagePreview("Waiting for the live camera…", self)
+        self._live_preview.setMinimumSize(310, 220)
+        views.addWidget(self._live_preview, 2)
+        layout.addLayout(views, 1)
         layout.addWidget(self._status)
         layout.addLayout(_button_row(self._back, self._next, self._cancel, self._save))
         self._poll = QTimer(self)
@@ -147,7 +167,7 @@ class CalibrationWizard(QDialog):
             self._read_camera_setup()
         else:
             self._status.setText(
-                "Choose and start a camera in Capture first, or import a diagnostics report for offline calibration."
+                "Start a camera in Setup → Camera settings, or import a diagnostics report for offline calibration."
             )
 
     def _page(self, heading: str, description: str) -> tuple[QWidget, QFormLayout]:
@@ -194,15 +214,53 @@ class CalibrationWizard(QDialog):
     def _build_board_page(self) -> None:
         _, form = self._page(
             "2 · Board views",
-            "Select the measured ChArUco board contract and independent training and hold-out capture folders. The algorithm checks the declared view counts, corner coverage, and hold-out evidence.",
+            "Enter the printed board details and your measurements. Capture at least 25 training views and five separate hold-out views. Move and tilt the board across the frame while keeping the camera fixed.",
         )
-        self._board_path = self._add_path(form, "Board JSON")
+        self._board_fields = BoardFields(self)
+        self._board_fields.import_button.clicked.connect(
+            lambda: self._import_definition(
+                self._board_fields, app.Slot.BOARD, "Import board definition"
+            )
+        )
+        form.addRow(self._board_fields)
+        self._capture_training = QPushButton(self)
+        self._capture_holdout = QPushButton(self)
+        self._capture_training.clicked.connect(
+            lambda: self._capture_calibration_view("training")
+        )
+        self._capture_holdout.clicked.connect(
+            lambda: self._capture_calibration_view("holdout")
+        )
+        self._undo_training = QPushButton("Remove last", self)
+        self._undo_holdout = QPushButton("Remove last", self)
+        self._undo_training.clicked.connect(
+            lambda: self._remove_board_view(self._training_captures)
+        )
+        self._undo_holdout.clicked.connect(
+            lambda: self._remove_board_view(self._holdout_captures)
+        )
+        form.addRow(
+            "Training views", _button_row(self._capture_training, self._undo_training)
+        )
+        form.addRow(
+            "Hold-out views", _button_row(self._capture_holdout, self._undo_holdout)
+        )
+        offline = QWidget(self)
+        offline_form = QFormLayout(offline)
         self._training_path = self._add_path(
-            form, "Training images folder", directory=True
+            offline_form, "Training images folder", directory=True
         )
         self._holdout_path = self._add_path(
-            form, "Hold-out images folder", directory=True
+            offline_form, "Hold-out images folder", directory=True
         )
+        self._use_saved_views = QPushButton("Use existing image folders", self)
+        self._use_saved_views.setCheckable(True)
+        self._use_saved_views.toggled.connect(offline.setVisible)
+        self._use_saved_views.setChecked(self._live_camera is None)
+        self._use_saved_views.toggled.connect(self._show_stage)
+        offline.setVisible(self._use_saved_views.isChecked())
+        form.addRow(self._use_saved_views)
+        form.addRow(offline)
 
     def _build_intrinsics_page(self) -> None:
         _, form = self._page(
@@ -219,6 +277,11 @@ class CalibrationWizard(QDialog):
             "Choose an original board image and record the measured board-plane offset and pose identity. A changed or unknown physical setup must be recorded before this stage can qualify.",
         )
         self._plane_image = self._add_path(form, "Plane board image")
+        self._capture_plane = QPushButton("Capture plane board", self)
+        self._capture_plane.clicked.connect(
+            lambda: self._capture_calibration_view("plane")
+        )
+        form.addRow(self._capture_plane)
         self._pose_id = QLineEdit(self)
         self._pose_id.setPlaceholderText("Stable setup pose identity")
         self._offset = QLineEdit("0", self)
@@ -232,10 +295,23 @@ class CalibrationWizard(QDialog):
     def _build_reference_page(self) -> None:
         _, form = self._page(
             "5 · Reference verification",
-            "Select the independently measured reference and its original image. Saving stays disabled until the reference passes the specified ±0.30 mm check.",
+            "Enter the independent rectangle measurements. Place only the reference on the panel and capture it. Saving requires passing the ±0.30 mm check.",
         )
         self._reference_image = self._add_path(form, "Reference image")
-        self._reference_path = self._add_path(form, "Independent reference JSON")
+        self._capture_reference = QPushButton("Capture reference", self)
+        self._capture_reference.clicked.connect(
+            lambda: self._capture_calibration_view("reference")
+        )
+        form.addRow(self._capture_reference)
+        self._reference_fields = ReferenceFields(self)
+        self._reference_fields.import_button.clicked.connect(
+            lambda: self._import_definition(
+                self._reference_fields,
+                app.Slot.REFERENCE,
+                "Import reference definition",
+            )
+        )
+        form.addRow(self._reference_fields)
         self._session_id = QLineEdit(self)
         self._session_id.setPlaceholderText("Current verified capture session ID")
         form.addRow("Session ID", self._session_id)
@@ -268,9 +344,109 @@ class CalibrationWizard(QDialog):
             self._camera_device is not None and self._future is None
         )
         self._import_setup_button.setEnabled(self._future is None)
+        live = self._live_camera is not None
+        idle = self._future is None
+        collect = live and idle and not self._use_saved_views.isChecked()
+        self._live_preview.setVisible(live and self._stage in {1, 3, 4})
+        self._capture_training.setText(
+            f"Capture training ({len(self._training_captures)}/25)"
+        )
+        self._capture_holdout.setText(
+            f"Capture hold-out ({len(self._holdout_captures)}/5)"
+        )
+        self._capture_training.setEnabled(collect)
+        self._capture_holdout.setEnabled(collect and len(self._holdout_captures) < 5)
+        self._undo_training.setEnabled(collect and bool(self._training_captures))
+        self._undo_holdout.setEnabled(collect and bool(self._holdout_captures))
+        self._capture_plane.setEnabled(live and idle)
+        self._capture_reference.setEnabled(
+            live and idle and self._verified_profile is None
+        )
+        self._board_fields.setEnabled(idle)
+        self._reference_fields.setEnabled(idle and self._verified_profile is None)
+
+    def show_live_preview(self, image: QPixmap) -> None:
+        if self._live_preview.isVisible():
+            self._live_preview.show_image(image)
+
+    def _import_definition(
+        self, fields: BoardFields | ReferenceFields, slot: app.Slot, title: str
+    ) -> None:
+        result = select_definition(self, slot, title)
+        if isinstance(result, app.Ok):
+            fields.populate(result.value)
+            self._status.setText(
+                "Definition loaded. Check the measurements before continuing."
+            )
+        elif isinstance(result, app.Failure):
+            self._show_failure(result)
+
+    def _show_failure(self, failure: app.Failure) -> None:
+        self._status.setText(" · ".join(item.message for item in failure.diagnostics))
+
+    def _remove_board_view(self, files: list[Path]) -> None:
+        if files:
+            files.pop()
+            self._status.setText(
+                "View removed from this fit. Its original image is preserved."
+            )
+            self._show_stage()
+
+    def _capture_calibration_view(self, role: str) -> None:
+        live, setup = self._live_camera, self._camera
+        if live is None or setup is None or self._future is not None:
+            return
+        if live.session_id != self._session_at_start or (
+            self._capture_setup is not None and self._capture_setup != setup
+        ):
+            self._status.setText(
+                "Camera session changed. Restart the wizard to collect new calibration views."
+            )
+            return
+        destination = self._capture_dir / role / f"{uuid4().hex}.png"
+
+        def finish(result: app.Result[app.SourceCapture]) -> None:
+            if isinstance(result, app.Failure):
+                self._show_failure(result)
+                return
+            self._capture_setup = setup
+            if role == "training":
+                self._training_captures.append(destination)
+                self._status.setText(
+                    "Training view saved. Move or tilt the board before the next capture."
+                )
+            elif role == "holdout":
+                self._holdout_captures.append(destination)
+                self._status.setText(
+                    "Hold-out view saved separately from the training set."
+                )
+            elif role == "plane":
+                self._plane_image.setText(str(destination))
+                self._status.setText(
+                    "Plane board image saved. Enter the measured offset and fit the plane."
+                )
+            else:
+                self._live_reference_path = destination
+                self._live_reference_hash = result.value.frame.image_sha256
+                self._reference_image.setText(str(destination))
+                self._session_id.setText(live.session_id)
+                self._status.setText(
+                    "Reference image saved. Verify it against the independent measurements."
+                )
+
+        self._submit(
+            lambda _snapshot, _cancelled: app.capture_calibration_image(
+                live, setup, destination
+            ),
+            finish,
+        )
 
     def _previous(self) -> None:
         if self._stage:
+            if self._stage == 4:
+                self._verified_profile = None
+                self._verified_reference = None
+                self.verified_live_session = None
             self._stage -= 1
             self._show_stage()
 
@@ -454,25 +630,46 @@ class CalibrationWizard(QDialog):
             )
             return
         fixed_controls_confirmed = self._fixed_controls.isChecked()
+        board_doc = self._board_fields.document()
+        if isinstance(board_doc, app.Failure):
+            self._show_failure(board_doc)
+            return
+        board_values = board_doc.value.as_dict()
+        board_values.pop("schema")
+        board = app.Board(**board_values)
         try:
-            board_doc = app.load_contract(app.Slot.BOARD, Path(self._board_path.text()))
-            if isinstance(board_doc, app.Failure):
-                raise ValueError(  # noqa: TRY004 - invalid calibration evidence
-                    "Board contract failed validation: "
-                    + "; ".join(d.message for d in board_doc.diagnostics)
+            if self._use_saved_views.isChecked():
+                if (
+                    not self._training_path.text().strip()
+                    or not self._holdout_path.text().strip()
+                ):
+                    raise ValueError("Choose the training and hold-out image folders.")
+                training_paths = self._image_paths(self._training_path)
+                holdout_paths = self._image_paths(self._holdout_path)
+            else:
+                if self._capture_setup is not None and self._capture_setup != camera:
+                    raise ValueError(
+                        "Camera settings changed since these board views. Restart the wizard."
+                    )
+                training_paths = tuple(self._training_captures)
+                holdout_paths = tuple(self._holdout_captures)
+            if len(training_paths) < 25 or len(holdout_paths) != 5:
+                raise ValueError(
+                    f"Need at least 25 training views and exactly 5 hold-out views. Selected {len(training_paths)} training and {len(holdout_paths)} hold-out."
                 )
-            board_values = board_doc.value.as_dict()
-            board_values.pop("schema")
-            board = Board(**board_values)
-            training_paths = self._image_paths(self._training_path)
-            holdout_paths = self._image_paths(self._holdout_path)
-            training = tuple(self._read_frame(path) for path in training_paths)
-            holdout = tuple(self._read_frame(path) for path in holdout_paths)
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+        except (OSError, ValueError) as error:
             self._status.setText(f"Board views are incomplete: {error}")
             return
 
         def operation(_snapshot: object, cancelled: Event) -> object:
+            training = tuple(
+                self._read_frame(path, source_id=camera.source_id)
+                for path in training_paths
+            )
+            holdout = tuple(
+                self._read_frame(path, source_id=camera.source_id)
+                for path in holdout_paths
+            )
             return app.calibrate_intrinsics(
                 training,
                 holdout,
@@ -514,12 +711,12 @@ class CalibrationWizard(QDialog):
 
         self._submit(operation, complete)
 
-    def _read_frame(self, path: Path) -> app.Frame:
-        if self._profile is not None:
+    def _read_frame(self, path: Path, *, source_id: str | None = None) -> app.Frame:
+        if source_id is None and self._profile is not None:
             source_id = self._profile.as_dict()["camera"]["source_id"]
-        elif self._camera is not None:
+        elif source_id is None and self._camera is not None:
             source_id = self._camera.source_id
-        else:
+        if source_id is None:
             raise ValueError("Load camera setup before selecting captures.")
         result = app.read_frame(path, source_id=source_id)
         if isinstance(result, app.Failure):
@@ -580,19 +777,30 @@ class CalibrationWizard(QDialog):
         if self._profile is None:
             self._status.setText("Complete plane mapping first.")
             return
+        reference = self._reference_fields.document()
+        if isinstance(reference, app.Failure):
+            self._show_failure(reference)
+            return
         try:
-            reference = app.load_contract(
-                app.Slot.REFERENCE, Path(self._reference_path.text())
-            )
-            if isinstance(reference, app.Failure):
-                raise ValueError("Reference contract failed validation.")  # noqa: TRY004
             values = reference.value.as_dict()
             values.pop("schema")
             declared = app.Reference(**values)
-            frame = self._read_frame(Path(self._reference_image.text()))
+            path = Path(self._reference_image.text())
+            frame = self._read_frame(path)
             session_id = self._session_id.text().strip()
             if not session_id:
                 raise ValueError("Session ID cannot be empty.")
+            live = self._live_camera
+            captured_live = (
+                live is not None
+                and live.session_id == self._session_at_start == session_id
+                and path == self._live_reference_path
+                and frame.image_sha256 == self._live_reference_hash
+            )
+            if live is not None and session_id == live.session_id and not captured_live:
+                raise ValueError(
+                    "Use Capture reference to verify the current live session."
+                )
         except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
             self._status.setText(f"Reference inputs are incomplete: {error}")
             return
@@ -627,6 +835,7 @@ class CalibrationWizard(QDialog):
             self._profile = fit.profile
             self._verified_profile = fit.profile
             self._verified_reference = reference.value.data
+            self.verified_live_session = session_id if captured_live else None
             evidence = fit.profile.as_dict()["verification"]
             declared = evidence["reference_mm"]
             measured = evidence["measured_mm"]
@@ -1341,8 +1550,17 @@ class MainWindow(QMainWindow):
             camera_size=size,
             live_camera=live,
         )
-        if wizard.exec() == QDialog.DialogCode.Accepted:
-            self._refresh_project()
+        panel = self._camera_panel
+        if panel is not None and live is not None:
+            panel.preview_ready.connect(wizard.show_live_preview)
+        try:
+            if wizard.exec() == QDialog.DialogCode.Accepted:
+                self._confirmed_session = wizard.verified_live_session
+                self._refresh_project()
+        finally:
+            if panel is not None and live is not None:
+                panel.preview_ready.disconnect(wizard.show_live_preview)
+            wizard.deleteLater()
 
     def closeEvent(self, event: object) -> None:
         if self._camera_panel is not None and not self._camera_closed:

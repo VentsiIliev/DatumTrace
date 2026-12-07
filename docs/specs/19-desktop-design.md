@@ -55,9 +55,9 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 ## Wizard steps
 
 1. **Camera and setup.** Read the device and mode of the current camera capture, or use the saved camera configuration. Show effective readbacks and allow a fresh read after changes or report import for offline setup. Continue only on supported session configuration and explicit fixed-control confirmation where required.
-2. **Board views.** Show separate training/hold-out counts, accepted/rejected reasons, coverage grid and replacements. Freeze hold-out assignment before fitting.
+2. **Board views.** Enter the measured counts, X/Y pitches, marker side, printed dictionary and measurement ID, or import a board definition. Show a live camera view and separate training and hold-out capture actions and counts. Keep originals if a view is removed from the selected set. Existing folders are supported for offline fitting. Freeze hold-out assignment before fitting.
 3. **Intrinsics review.** Display aggregate training/hold-out RMS and gate status. Failed fit shows evidence and returns to collection.
-4. **Plane mapping.** Capture board frame, show accepted corners, withheld corners, hull and residuals. Record board-plane offset and pose. A pose change invalidates the appropriate selection.
-5. **Reference verification.** Choose the independent reference, acquire an image, show measured/declared feature and deviation. Save accepted profile only on successful verification.
+4. **Plane mapping.** Capture or browse to the board frame, show accepted corners, withheld corners, hull and residuals. Record board-plane offset and pose. A pose change invalidates the appropriate selection.
+5. **Reference verification.** Enter or import the independently measured rectangle dimensions and capture or browse to its image. A reference captured in the wizard uses the current camera session. Show measured/declared feature and deviation. Save accepted profile only on successful verification.
 
 Offscreen automation asserts control states, focus order, revision/cancel semantics and output effects without requiring a camera. Onscreen release verification checks both themes, 100/150/200% display scaling and the viewport mapping, then runs the developer-machine A5 timing procedure. The 250 ms preview debounce remains part of that workflow.
