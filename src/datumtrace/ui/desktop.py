@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -42,6 +41,7 @@ from datumtrace.project.generation import ProjectStore
 from datumtrace.project.wire import Slot, encode_document, read_document
 from datumtrace.ui.camera_dialog import CameraDialog
 from datumtrace.ui.export_dialog import ExportDialog
+from datumtrace.ui.image_preview import ImagePreview
 from datumtrace.ui.work_area_editor import WorkAreaEditor
 
 T = TypeVar("T")
@@ -681,8 +681,6 @@ class MainWindow(QMainWindow):
         self._worker = app.SingleWorker()
         self._preferences = QSettings("DatumTrace", "DatumTrace")
         self._store: ProjectStore | None = None
-        self._source_pixmap: QPixmap | None = None
-        self._cad_pixmap: QPixmap | None = None
         self._source_frame: app.Frame | None = None
         self._camera_panel: CameraDialog | None = None
         self._operation: Callable[[], None] | None = None
@@ -692,7 +690,6 @@ class MainWindow(QMainWindow):
         self._conversion: app.WorkspaceConversion | None = None
         self._confirmed_session: str | None = None
         self._source_encoded: bytes | None = None
-        self._source_name = "Import an image or capture a frame."
         self._status = QLabel(self)
         self._make_workspace()
         if project_path is not None:
@@ -750,28 +747,40 @@ class MainWindow(QMainWindow):
         layout.addLayout(top)
 
         self._splitter = QSplitter(Qt.Orientation.Horizontal, shell)
-        self._live_panel = QWidget(self._splitter)
+        image_panel = QWidget(self._splitter)
+        image_layout = QVBoxLayout(image_panel)
+        image_heading = QHBoxLayout()
+        self._image_title = QLabel("<b>Live camera</b>", image_panel)
+        image_heading.addWidget(self._image_title)
+        image_heading.addStretch()
+        self._switch_view = QPushButton("View captured image", image_panel)
+        self._switch_view.clicked.connect(self._switch_image_view)
+        self._switch_view.hide()
+        image_heading.addWidget(self._switch_view)
+        image_layout.addLayout(image_heading)
+        self._image_stack = QStackedWidget(image_panel)
+        self._live_panel = QWidget(self._image_stack)
         self._live_layout = QVBoxLayout(self._live_panel)
-        self._live_layout.addWidget(QLabel("<b>Live camera</b>", self._live_panel))
-        source_panel = QWidget(self._splitter)
-        source_layout = QVBoxLayout(source_panel)
-        source_layout.addWidget(QLabel("<b>Captured image</b>", source_panel))
-        self._source_view = QLabel("Capture a frame to convert it.", source_panel)
-        source_layout.addWidget(self._source_view, 1)
-        cad_panel = QWidget(self._splitter)
-        cad_layout = QVBoxLayout(cad_panel)
-        cad_layout.addWidget(QLabel("<b>DXF preview</b> · mm", cad_panel))
-        self._cad_view = QLabel("Convert a capture to preview the DXF.", cad_panel)
+        self._live_layout.setContentsMargins(0, 0, 0, 0)
+        self._image_stack.addWidget(self._live_panel)
+        self._source_view = ImagePreview(
+            "Capture a frame to convert it.", self._image_stack
+        )
+        self._image_stack.addWidget(self._source_view)
+        image_layout.addWidget(self._image_stack, 1)
+        self._cad_panel = QWidget(self._splitter)
+        cad_layout = QVBoxLayout(self._cad_panel)
+        cad_layout.addWidget(QLabel("<b>DXF preview</b> · mm", self._cad_panel))
+        self._cad_view = ImagePreview("", self._cad_panel)
         cad_layout.addWidget(self._cad_view, 1)
-        for view in (self._source_view, self._cad_view):
-            view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            view.setMinimumWidth(255)
-            view.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
-            view.setWordWrap(True)
-        self._splitter.setSizes([460, 385, 385])
-        saved_sizes = self._preferences.value("operator_splitter_sizes")
-        if isinstance(saved_sizes, list) and len(saved_sizes) == 3:
-            self._splitter.setSizes([int(size) for size in saved_sizes])
+        self._splitter.setChildrenCollapsible(False)
+        image_panel.setMinimumWidth(260)
+        self._cad_panel.setMinimumWidth(260)
+        self._cad_panel.hide()
+        self._splitter_sizes = [620, 620]
+        saved_sizes = self._preferences.value("operator_preview_sizes")
+        if isinstance(saved_sizes, list) and len(saved_sizes) == 2:
+            self._splitter_sizes = [int(size) for size in saved_sizes]
         layout.addWidget(self._splitter, 1)
         self._status.setText("Choose a camera in Setup to begin.")
         self._status.setWordWrap(True)
@@ -787,24 +796,16 @@ class MainWindow(QMainWindow):
                 "QPushButton, QLineEdit { background: #1a2931; color: #f0f7f8; border: 1px solid #46616b; padding: 6px; }"
                 "QLabel#sourceView { background: #263943; color: #f0f7f8; }"
             )
-            self._source_view.setStyleSheet(
-                "background: #263943; color: #f0f7f8; padding: 12px"
-            )
-            self._cad_view.setStyleSheet(
-                "background: #1a2931; color: #b7cbd2; padding: 12px"
-            )
+            self._source_view.setStyleSheet("background: #263943; color: #f0f7f8")
+            self._cad_view.setStyleSheet("background: #1a2931; color: #b7cbd2")
             self._status.setStyleSheet("padding: 8px; background: #21343d")
         else:
             self.setStyleSheet(
                 "QMainWindow, QDialog, QWidget { background: #edf1f3; color: #172933; }"
                 "QPushButton, QLineEdit { background: #ffffff; color: #172933; border: 1px solid #c5d0d5; padding: 6px; }"
             )
-            self._source_view.setStyleSheet(
-                "background: #e2e9ec; color: #233740; padding: 12px"
-            )
-            self._cad_view.setStyleSheet(
-                "background: #f1f4f5; color: #465d68; padding: 12px"
-            )
+            self._source_view.setStyleSheet("background: #e2e9ec; color: #233740")
+            self._cad_view.setStyleSheet("background: #f1f4f5; color: #465d68")
             self._status.setStyleSheet("padding: 8px; background: #edf1f3")
 
     def _open_project(self, path: Path) -> None:
@@ -834,9 +835,9 @@ class MainWindow(QMainWindow):
             self._worker.advance_revision(revision)
         self._source_frame = None
         self._source_encoded = None
-        self._source_pixmap = None
-        self._source_name = "Import an image or capture a frame."
-        self._source_view.setText(self._source_name)
+        self._source_view.show_placeholder("Capture a frame to convert it.")
+        self._switch_view.hide()
+        self._show_image_view(captured=False)
 
     def _refresh_project(self) -> None:
         self._workspace_has_rings = False
@@ -845,8 +846,10 @@ class MainWindow(QMainWindow):
             self._workspace_has_rings = snapshot.asset_path("rings_path") is not None
         if not self._workspace_has_rings:
             self._conversion = None
-            self._cad_pixmap = None
-            self._cad_view.setText("Convert a capture to preview the DXF.")
+            if not self._cad_panel.isHidden():
+                self._splitter_sizes = self._splitter.sizes()
+                self._cad_panel.hide()
+                self._cad_view.show_placeholder("")
         self._refresh_actions()
 
     def _refresh_actions(self) -> None:
@@ -856,6 +859,8 @@ class MainWindow(QMainWindow):
             not busy and camera is not None and camera.capture_button.isEnabled()
         )
         self._capture_button.setEnabled(available)
+        if available and self._status.text() == "Choose a camera in Setup to begin.":
+            self._status.setText("Camera ready. Capture a frame.")
         self._convert_button.setEnabled(available and self._source_frame is not None)
         self._export_button.setEnabled(
             not busy
@@ -981,44 +986,40 @@ class MainWindow(QMainWindow):
             )
             return
         self._worker.advance_revision(committed.value.revision)
-        self._show_source(result.value.frame, result.value.encoded_source)
+        self._show_source(result.value.frame, result.value.encoded_source, show=True)
         self._refresh_project()
 
-    def _show_source(self, frame: app.Frame, encoded: bytes) -> None:
+    def _show_source(
+        self, frame: app.Frame, encoded: bytes, *, show: bool = False
+    ) -> None:
         self._source_frame = frame
         self._source_encoded = bytes(encoded)
         image = QImage.fromData(encoded)
-        self._source_pixmap = QPixmap.fromImage(image)
-        self._source_name = (
-            f"Source · raw px · {frame.image_size[0]} × {frame.image_size[1]}"
+        self._source_view.show_image(QPixmap.fromImage(image))
+        description = (
+            f"Captured image · {frame.image_size[0]} × {frame.image_size[1]} px"
         )
-        self._source_view.setPixmap(
-            self._source_pixmap.scaled(
-                self._source_view.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+        self._source_view.setToolTip(description)
+        self._switch_view.show()
+        if show:
+            self._show_image_view(captured=True)
+        self._status.setText(f"{description} · original image saved")
+
+    def _switch_image_view(self) -> None:
+        self._show_image_view(
+            captured=self._image_stack.currentWidget() is self._live_panel
         )
-        self._source_view.setToolTip(self._source_name)
-        self._status.setText(f"{self._source_name} · original image saved")
 
-    def _render_images(self) -> None:
-        for view, pixmap in (
-            (self._source_view, self._source_pixmap),
-            (self._cad_view, self._cad_pixmap),
-        ):
-            if pixmap is not None:
-                view.setPixmap(
-                    pixmap.scaled(
-                        view.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-
-    def resizeEvent(self, event: object) -> None:
-        super().resizeEvent(event)  # type: ignore[arg-type]
-        self._render_images()
+    def _show_image_view(self, *, captured: bool) -> None:
+        self._image_stack.setCurrentWidget(
+            self._source_view if captured else self._live_panel
+        )
+        self._image_title.setText(
+            "<b>Captured image</b>" if captured else "<b>Live camera</b>"
+        )
+        self._switch_view.setText(
+            "Back to live view" if captured else "View captured image"
+        )
 
     def _camera_settings(self) -> None:
         if self._camera_panel is not None:
@@ -1124,10 +1125,13 @@ class MainWindow(QMainWindow):
             self._worker.advance_revision(conversion.snapshot.revision)
             self._conversion = conversion
             self._refresh_project()
-            self._cad_pixmap = QPixmap.fromImage(
-                QImage.fromData(conversion.review.overlay_png)
+            was_hidden = self._cad_panel.isHidden()
+            self._cad_panel.show()
+            if was_hidden:
+                self._splitter.setSizes(self._splitter_sizes)
+            self._cad_view.show_image(
+                QPixmap.fromImage(QImage.fromData(conversion.review.overlay_png))
             )
-            self._render_images()
             self._status.setText(
                 "DXF preview ready. Choose Export to review and save."
                 if not details
@@ -1149,7 +1153,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         self._worker.advance_revision(snapshot.revision)
         self._refresh_project()
-        self._show_source(source.frame, source.encoded_source)
+        self._show_source(source.frame, source.encoded_source, show=True)
 
     def _edit_work_area(self) -> None:
         if (
@@ -1349,7 +1353,12 @@ class MainWindow(QMainWindow):
                 self._camera_panel.shutdown(self._finish_close)
             return
         self._operator_timer.stop()
-        self._preferences.setValue("operator_splitter_sizes", self._splitter.sizes())
+        sizes = (
+            self._splitter_sizes
+            if self._cad_panel.isHidden()
+            else self._splitter.sizes()
+        )
+        self._preferences.setValue("operator_preview_sizes", sizes)
         self._worker.close(wait=True)
         super().closeEvent(event)  # type: ignore[arg-type]
 

@@ -313,10 +313,22 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
             sleep(0.01)
         assert condition(), window._status.text()
 
+    def assert_camera_aspect(view):
+        pixmap = view.pixmap()
+        assert not pixmap.isNull()
+        assert abs(pixmap.width() * HEIGHT - pixmap.height() * WIDTH) <= WIDTH
+        assert pixmap.width() <= view.contentsRect().width()
+        assert pixmap.height() <= view.contentsRect().height()
+
     try:
         until(window._capture_button.isEnabled)
         assert window._camera_panel is not None
-        assert window._camera_panel.preview.pixmap() is not None
+        live_camera = window._camera_panel.live_camera
+        assert window._splitter.count() == 2
+        assert window._cad_panel.isHidden()
+        assert window._image_stack.currentWidget() is window._live_panel
+        assert window._status.text() == "Camera ready. Capture a frame."
+        assert_camera_aspect(window._camera_panel.preview)
         window._camera_settings()
         until(lambda: "focus_absolute" in window._camera_panel._control_fields)
         field, value = window._camera_panel._control_fields["focus_absolute"]
@@ -328,6 +340,19 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
                 store.snapshot().revision == 2 and window._convert_button.isEnabled()
             )
         )
+        assert window._image_stack.currentWidget() is window._source_view
+        assert window._cad_panel.isHidden()
+        assert_camera_aspect(window._source_view)
+        window.resize(780, 530)
+        qt.processEvents()
+        assert_camera_aspect(window._source_view)
+        assert window._switch_view.text() == "Back to live view"
+        window._switch_view.click()
+        assert window._image_stack.currentWidget() is window._live_panel
+        assert window._camera_panel.live_camera is live_camera
+        assert_camera_aspect(window._camera_panel.preview)
+        window._switch_view.click()
+        assert window._image_stack.currentWidget() is window._source_view
         window._convert_button.click()
         until(lambda: "verify this camera session" in window._status.text())
         assert not window._export_button.isEnabled()
@@ -343,7 +368,11 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         )
         window._convert_button.click()
         until(window._export_button.isEnabled)
-        assert window._cad_view.pixmap() is not None
+        assert window._cad_panel.isVisible()
+        outer = window._cad_view.contentsRect()
+        pixmap = window._cad_view.pixmap()
+        assert not pixmap.isNull()
+        assert pixmap.width() <= outer.width() and pixmap.height() <= outer.height()
         window._export_button.click()
         until(lambda: output.exists() and "Exported" in window._status.text())
         import ezdxf
@@ -375,6 +404,7 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         )
         window._convert_button.click()
         until(lambda: "verify this camera session" in window._status.text())
+        assert window._cad_panel.isHidden()
         assert output.exists()
     finally:
         window.close()

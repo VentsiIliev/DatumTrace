@@ -6,14 +6,15 @@ The HTML reference is a visual specification for the PySide6 application. Its il
 
 ## Layout
 
-Use logical Qt coordinates. The main window shows the live camera, last capture,
-and DXF preview. The action bar presents Capture, Convert, and Export in that
+Use logical Qt coordinates. One pane switches between the live camera and the last
+capture. A second pane opens when a DXF preview is ready. Both fit images to the
+available space at their original aspect ratios. The action bar presents Capture, Convert, and Export in that
 order. Setup contains device and controls, calibration, session verification, and
 Work Area editing. Persist splitter sizes and theme as local UI preferences.
 
 | Screen | Content in reading and tab order |
 | --- | --- |
-| Operator workspace | Live feed, last capture, reviewed DXF preview, Capture/Convert/Export, and operation status. |
+| Operator workspace | Shared pane for live feed and last capture, Back to live view, DXF preview after conversion, Capture/Convert/Export, and operation status. |
 | Camera settings | Available V4L2 devices, explicit path fallback, requested image size, negotiated mode, actual control values, and explicit Apply for supported controls. |
 | Work Area dialog | Mode selector, frozen source viewport, zoom/fit actions, pixel/metric bounds, validity status, Reset, Cancel and Apply. Show the outside shade and safety band with separate patterns/colors. |
 | Calibration wizard | Stage list, current pane, evidence summary, Back/Next or stage action, Cancel. Final Save requires verified state. Camera and reference actions have explicit source/pose controls. |
@@ -41,7 +42,7 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 | Given and action | Observable result |
 | --- | --- |
 | Launch with a configured camera | Show the live feed and make Capture available when the first frame arrives. |
-| Captured a raw frame | Preserve the original and make Convert available. A missing or incompatible setup gives an actionable diagnostic. |
+| Captured a raw frame | Preserve the original, display it in the camera pane, and make Convert available. Back to live view returns to the running stream. A missing or incompatible setup gives an actionable diagnostic. |
 | Verified session and compatible capture and Work Area | Convert runs detection and reconstruction and displays the audited candidate. |
 | Operator selects Export and a destination | The displayed digest is acknowledged for publication through the revision guard. An existing destination needs explicit overwrite confirmation. |
 | Work Area draft open or stale | The modal editor keeps operator actions unavailable. Stale saved selections block conversion. A committed reset explicitly restores full-frame processing. |

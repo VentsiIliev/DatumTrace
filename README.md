@@ -47,8 +47,10 @@ For a new camera session, place the independent reference, take a **Capture**,
 and use **Setup → Verify camera session…**. Remove the reference after it passes.
 With setup verified, the operator workflow is:
 
-1. **Capture** saves the full-resolution image of the part.
-2. **Convert** runs detection and CAD reconstruction and displays the DXF preview.
+1. **Capture** saves the full-resolution image and shows it in the camera pane.
+   Click **Back to live view** to return to the feed.
+2. **Convert** runs detection and CAD reconstruction and opens the DXF preview
+   beside the camera pane.
 3. **Export…** saves the displayed candidate after you inspect it and choose a destination.
 
 DatumTrace manages the local workspace under

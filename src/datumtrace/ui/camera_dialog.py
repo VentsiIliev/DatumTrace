@@ -15,13 +15,13 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from datumtrace import app
+from datumtrace.ui.image_preview import ImagePreview
 
 T = TypeVar("T")
 
@@ -70,12 +70,7 @@ class CameraDialog(QDialog):
         self.refresh_button.clicked.connect(self._refresh_devices)
         self.width_px = self._size_field("camera_width")
         self.height_px = self._size_field("camera_height")
-        self.preview = QLabel("Start the camera to see the live image.", self)
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumSize(320, 240)
-        self.preview.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
-        )
+        self.preview = ImagePreview("Start the camera to see the live image.", self)
         self.status = QLabel(
             "Create or open a project to save captures."
             if store is None
@@ -418,13 +413,7 @@ class CameraDialog(QDialog):
         image = QImage(
             result.value.gray8, width, height, width, QImage.Format.Format_Grayscale8
         ).copy()
-        self.preview.setPixmap(
-            QPixmap.fromImage(image).scaled(
-                self.preview.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        self.preview.show_image(QPixmap.fromImage(image))
         self._has_preview = True
 
     def _capture_finished(
@@ -470,7 +459,7 @@ class CameraDialog(QDialog):
             if self._camera is not None:
                 camera, self._camera = self._camera, None
                 self._has_preview = False
-                self.preview.setText("Camera stopped.")
+                self.preview.show_placeholder("Camera stopped.")
                 self._submit(camera.close, lambda _value: None)
             elif self._exit_requested:
                 self._poll.stop()
