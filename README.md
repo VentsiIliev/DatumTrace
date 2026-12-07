@@ -63,6 +63,8 @@ controls. **Import diagnostics report…** is available for offline calibration.
 
 ## DXF review
 
+Follow the [offline quickstart](docs/offline-quickstart.md) to reproduce a synthetic DXF with the CLI.
+
 Use **Export…** to review a project's current measured rings, or choose
 **File → Review archived rings…** to review a standalone rings file without a
 camera. To try the standalone flow, open `docs/contracts/fixtures/synthetic_rings.json`,
