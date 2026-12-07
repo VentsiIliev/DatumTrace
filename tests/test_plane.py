@@ -135,6 +135,12 @@ def test_holdout_error_gates_keep_fit_failed_and_clear_verification(
     assert values["verification"] is None
     errors = values["plane"]["holdout_errors_mm"]
     rms = np.linalg.norm(errors) / np.sqrt(len(errors))
+    worst_id = values["plane"]["holdout_ids"][int(np.argmax(errors))]
+    assert result.diagnostics[0].message == (
+        f"Plane hold-out RMS {rms:.4f} mm (limit 0.10 mm). "
+        f"Maximum residual {max(errors):.4f} mm (limit 0.25 mm) "
+        f"at board corner ID {worst_id}."
+    )
     if which == "rms":
         assert rms > 0.10
         assert max(errors) <= 0.25

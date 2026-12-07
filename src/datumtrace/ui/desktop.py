@@ -857,29 +857,30 @@ class CalibrationWizard(QDialog):
             return
         profile = self._profile
 
-        def operation(_snapshot: object, cancelled: Event) -> object:
+        def operation(_snapshot: object, cancelled: Event) -> app.CalibrationResult:
             return app.calibrate_plane(image, profile, setup, cancel=cancelled.is_set)
 
-        def complete(result: object) -> None:
-            fit = result
-            if (
-                not isinstance(fit, app.CalibrationResult)
-                or fit.status != "success"
-                or fit.profile is None
-            ):
-                details = "; ".join(d.message for d in getattr(fit, "diagnostics", ()))
+        def complete(fit: app.CalibrationResult) -> None:
+            plane = fit.profile.as_dict()["plane"] if fit.profile is not None else None
+            counts = (
+                f"{len(plane['training_ids'])} training corners · "
+                f"{len(plane['inlier_ids'])} inliers · "
+                f"{len(plane['holdout_ids'])} withheld corners"
+                if plane is not None
+                else "No fit evidence available"
+            )
+            if fit.status != "success" or fit.profile is None or plane is None:
+                details = " ".join(d.message for d in fit.diagnostics)
+                self._plane_summary.setText(f"Failed · {counts}")
                 self._status.setText(
                     f"Plane mapping failed: {details or 'mapping gates not met'}"
                 )
                 return
             self._profile = fit.profile
-            plane = fit.profile.as_dict()["plane"]
             residuals = plane["holdout_errors_mm"]
             rms = (sum(value * value for value in residuals) / len(residuals)) ** 0.5
             self._plane_summary.setText(
-                f"Passed · {len(plane['training_ids'])} training corners · "
-                f"{len(plane['inlier_ids'])} inliers · "
-                f"{len(plane['holdout_ids'])} withheld corners · "
+                f"Passed · {counts} · "
                 f"hold-out RMS {rms:.4f} mm · max {max(residuals):.4f} mm · "
                 f"{len(plane['hull_mm'])}-vertex validated hull"
             )

@@ -30,6 +30,8 @@ from datumtrace.project.wire import (
 )
 
 _INLIER_LIMIT = 0.25
+_HOLDOUT_RMS_LIMIT_MM = 0.10
+_HOLDOUT_MAX_LIMIT_MM = 0.25
 _MAX_SAMPLES = 4096
 
 
@@ -206,10 +208,16 @@ def _measure_plane(
     if not np.isfinite(errors).all():
         raise ValueError("Plane hold-out residuals are nonfinite.")
     evidence["holdout_errors_mm"] = errors.tolist()
-    if float(np.linalg.norm(errors)) > 0.10 * sqrt(len(errors)) or np.any(
-        errors > 0.25
-    ):
-        raise ValueError("Plane hold-out RMS or maximum residual exceeds its limit.")
+    rms = float(np.linalg.norm(errors)) / sqrt(len(errors))
+    worst_index = int(np.argmax(errors))
+    maximum = float(errors[worst_index])
+    if rms > _HOLDOUT_RMS_LIMIT_MM or maximum > _HOLDOUT_MAX_LIMIT_MM:
+        corner_id = corners.ids[holdout[worst_index]]
+        raise ValueError(
+            f"Plane hold-out RMS {rms:.4f} mm (limit {_HOLDOUT_RMS_LIMIT_MM:.2f} mm). "
+            f"Maximum residual {maximum:.4f} mm (limit {_HOLDOUT_MAX_LIMIT_MM:.2f} mm) "
+            f"at board corner ID {corner_id}."
+        )
     evidence["H"] = matrix.tolist()
     evidence["hull_mm"] = hull.tolist()
     evidence["status"] = "passed"
