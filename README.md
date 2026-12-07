@@ -72,6 +72,10 @@ the missing parts of the image on the Board Views page. **View fit log…** on
 Board views and Intrinsics review opens the latest attempt, including diagnostics,
 available RMS values and the selected inputs. Logs are saved as JSON in the
 session's `calibration-captures/<session>/fit-logs/` directory.
+The wizard saves the last successful intrinsics in the workspace.
+Choose **Reuse saved intrinsics** on **Board views** to continue with the same
+camera and settings. The wizard still asks for plane mapping and reference
+verification. See the [temporary workflow testing limit](docs/specs/05-calibration.md#intrinsics).
 
 **Setup → Work Area…** edits a frozen capture and
 records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)

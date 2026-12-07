@@ -177,7 +177,7 @@ def test_holdout_noise_fails_independently_without_changing_training(projected):
     assert outcome.status == "failed"
     assert outcome.diagnostics[0].code == "CALIBRATION_QUALITY"
     message = outcome.diagnostics[0].message
-    assert "Training RMS" in message and "is within the 0.50 px limit" in message
+    assert "Training RMS" in message and "is within the 1.00 px limit" in message
     assert (
         "Independent hold-out RMS" in message and "exceeds the 0.70 px limit" in message
     )
@@ -187,6 +187,46 @@ def test_holdout_noise_fails_independently_without_changing_training(projected):
     assert intrinsics["training_rms_px"] < 1e-4
     assert intrinsics["holdout_rms_px"] > 0.70
     np.testing.assert_allclose(intrinsics["K"], expected_k, atol=1e-3, rtol=0)
+
+
+def test_temporary_training_limit_persists_reusable_intrinsics(
+    projected, tmp_path, monkeypatch
+):
+    training, holdout, _, _, observations, _ = projected
+    rng = np.random.default_rng(42)
+    for frame in training:
+        points = observations[frame.image_sha256]
+        observations[frame.image_sha256] = replace(
+            points, pixels=points.pixels + rng.normal(0, 0.45, points.pixels.shape)
+        )
+    frames = {
+        Path(f"{frame.image_sha256}.png"): frame for frame in (*training, *holdout)
+    }
+    monkeypatch.setattr(app, "read_frame", lambda path, **_kwargs: app.Ok(frames[path]))
+    checkpoint = tmp_path / "resume-intrinsics.json"
+    attempt = app.run_intrinsics_attempt(
+        tuple(Path(f"{frame.image_sha256}.png") for frame in training),
+        tuple(Path(f"{frame.image_sha256}.png") for frame in holdout),
+        BOARD,
+        camera=CAMERA,
+        fixed_controls_confirmed=False,
+        log_path=tmp_path / "attempt.json",
+        checkpoint_path=checkpoint,
+    )
+    assert attempt.checkpoint_error is None
+    assert attempt.result.status == "success"
+    assert attempt.result.profile is not None
+    fit = attempt.result.profile.as_dict()["intrinsics"]
+    assert 0.50 < fit["training_rms_px"] <= 1.00
+    assert fit["holdout_rms_px"] <= 0.70
+    assert checkpoint.read_bytes() == attempt.result.profile.data
+    loaded = app.load_intrinsics_checkpoint(checkpoint, camera=CAMERA)
+    assert isinstance(loaded, app.Ok)
+    changed = app.load_intrinsics_checkpoint(
+        checkpoint, camera=replace(CAMERA, image_size=(1280, 720))
+    )
+    assert isinstance(changed, app.Failure)
+    assert changed.diagnostics[0].code == "SETUP_NOT_CONFIRMED"
 
 
 def test_intrinsics_attempt_logs_failed_fit_and_source_hash(tmp_path):

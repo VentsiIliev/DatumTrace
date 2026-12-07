@@ -121,6 +121,9 @@ class CalibrationWizard(QDialog):
             live_camera.session_id if live_camera is not None else None
         )
         self._capture_dir = store.root / "calibration-captures" / uuid4().hex
+        self._intrinsics_checkpoint = (
+            self._capture_dir.parent / "resume-intrinsics.json"
+        )
         self._capture_setup: app.Camera | None = None
         self._training_captures: list[Path] = []
         self._holdout_captures: list[Path] = []
@@ -268,6 +271,9 @@ class CalibrationWizard(QDialog):
         offline.setVisible(self._use_saved_views.isChecked())
         form.addRow(self._use_saved_views)
         form.addRow(offline)
+        self._reuse_intrinsics_button = QPushButton("Reuse saved intrinsics", self)
+        self._reuse_intrinsics_button.clicked.connect(self._reuse_intrinsics)
+        form.addRow(self._reuse_intrinsics_button)
         self._board_log_button = self._add_fit_log_button(form)
 
     def _build_intrinsics_page(self) -> None:
@@ -390,6 +396,9 @@ class CalibrationWizard(QDialog):
         self._import_setup_button.setEnabled(self._future is None)
         live = self._live_camera is not None
         idle = self._future is None
+        self._reuse_intrinsics_button.setEnabled(
+            idle and self._intrinsics_checkpoint.is_file()
+        )
         self._board_log_button.setEnabled(idle and self._last_fit_log is not None)
         self._review_log_button.setEnabled(idle and self._last_fit_log is not None)
         collect = live and idle and not self._use_saved_views.isChecked()
@@ -697,6 +706,45 @@ class CalibrationWizard(QDialog):
             self._remember_board_definition(board.value)
         super().reject()
 
+    def _reuse_intrinsics(self) -> None:
+        camera = self._camera
+        if camera is None or not self._load_setup():
+            return
+
+        def complete(result: app.Result[app.WireDocument]) -> None:
+            if isinstance(result, app.Failure):
+                self._show_failure(result)
+                return
+            board = app.encode_contract(app.Slot.BOARD, result.value.as_dict()["board"])
+            if isinstance(board, app.Failure):
+                self._show_failure(board)
+                return
+            self._board_fields.populate(board.value)
+            self._remember_board_definition(board.value)
+            self._last_fit_log = None
+            self._review_intrinsics(result.value, "Saved intrinsics loaded.")
+
+        self._submit(
+            lambda _snapshot, _cancelled: app.load_intrinsics_checkpoint(
+                self._intrinsics_checkpoint, camera=camera
+            ),
+            complete,
+        )
+
+    def _review_intrinsics(self, profile: app.WireDocument, status: str) -> None:
+        self._profile = profile
+        fit = profile.as_dict()["intrinsics"]
+        self._intrinsics_summary.setText(
+            "Passed · 25 accepted training views · 5 independent hold-out views · "
+            "9/9 training coverage cells · "
+            f"training RMS {fit['training_rms_px']:.3f} px · "
+            f"hold-out RMS {fit['holdout_rms_px']:.3f} px · "
+            f"excluded views {len(fit['excluded_sha256'])} · profile {profile.digest}"
+        )
+        self._status.setText(status)
+        self._stage = 2
+        self._show_stage()
+
     def _run_intrinsics(self) -> None:
         camera = self._camera
         if camera is None:
@@ -747,6 +795,7 @@ class CalibrationWizard(QDialog):
                 camera=camera,
                 fixed_controls_confirmed=fixed_controls_confirmed,
                 log_path=log_path,
+                checkpoint_path=self._intrinsics_checkpoint,
                 cancel=cancelled.is_set,
             )
 
@@ -768,21 +817,15 @@ class CalibrationWizard(QDialog):
                     f"{log_status}"
                 )
                 return
-            self._profile = fit.profile
-            intrinsics = fit.profile.as_dict()["intrinsics"]
-            self._intrinsics_summary.setText(
-                "Passed · 25 accepted training views · 5 independent hold-out views · "
-                "9/9 training coverage cells · "
-                f"training RMS {intrinsics['training_rms_px']:.3f} px · "
-                f"hold-out RMS {intrinsics['holdout_rms_px']:.3f} px · "
-                f"excluded views {len(intrinsics['excluded_sha256'])} · "
-                f"profile {fit.profile.digest}"
+            checkpoint_status = (
+                f" Could not save intrinsics for reuse. {attempt.checkpoint_error.message}"
+                if attempt.checkpoint_error is not None
+                else ""
             )
-            self._status.setText(
-                f"Intrinsics profile is ready for plane mapping.{log_status}"
+            self._review_intrinsics(
+                fit.profile,
+                f"Intrinsics are ready for plane mapping.{log_status}{checkpoint_status}",
             )
-            self._stage = 2
-            self._show_stage()
 
         self._submit(operation, complete)
 

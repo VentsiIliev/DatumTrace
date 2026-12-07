@@ -559,6 +559,7 @@ class IntrinsicsAttempt:
     result: CalibrationResult
     log_path: Path | None
     log_error: Diagnostic | None
+    checkpoint_error: Diagnostic | None = None
 
 @dataclass(frozen=True, slots=True)
 class Line:
@@ -767,8 +768,12 @@ def run_intrinsics_attempt(
     camera: Camera,
     fixed_controls_confirmed: bool,
     log_path: Path,
+    checkpoint_path: Path | None = None,
     cancel: CancelCheck | None = None,
 ) -> IntrinsicsAttempt: ...
+def load_intrinsics_checkpoint(
+    path: Path, *, camera: Camera
+) -> Result[WireDocument]: ...
 def calibrate_plane(
     frame: Frame,
     profile: CalibrationProfile,

@@ -428,7 +428,7 @@
               "training_rms_px": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 0.5
+                "maximum": 1.0
               },
               "holdout_rms_px": {
                 "type": "number",

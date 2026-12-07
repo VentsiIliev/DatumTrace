@@ -223,6 +223,7 @@ __all__ = [
     "list_camera_devices",
     "load_camera_diagnostics",
     "load_contract",
+    "load_intrinsics_checkpoint",
     "load_project_review",
     "load_project_settings",
     "load_project_source",
@@ -1235,6 +1236,45 @@ class IntrinsicsAttempt:
     result: CalibrationResult
     log_path: Path | None
     log_error: Diagnostic | None
+    checkpoint_error: Diagnostic | None = None
+
+
+def load_intrinsics_checkpoint(path: Path, *, camera: Camera) -> Result[WireDocument]:
+    """Resume a passing intrinsics-only profile for the current camera setup."""
+    loaded = load_contract(Slot.CALIBRATION, path)
+    if isinstance(loaded, Failure):
+        return loaded
+    profile = loaded.value.as_dict()
+    fit = profile["intrinsics"]
+    if (
+        fit is None
+        or fit["status"] != "passed"
+        or profile["plane"] is not None
+        or profile["verification"] is not None
+    ):
+        return Failure(
+            (
+                diagnostic(
+                    "CALIBRATION_QUALITY",
+                    "calibration",
+                    "A saved checkpoint must contain a passing intrinsics-only fit.",
+                    artifact=str(path),
+                ),
+            )
+        )
+    camera_setup = {**asdict(camera), "image_size": list(camera.image_size)}
+    if profile["camera"] != camera_setup:
+        return Failure(
+            (
+                diagnostic(
+                    "SETUP_NOT_CONFIRMED",
+                    "calibration",
+                    "The saved intrinsics require the same camera, resolution and fixed controls.",
+                    artifact=str(path),
+                ),
+            )
+        )
+    return loaded
 
 
 def run_intrinsics_attempt(
@@ -1245,6 +1285,7 @@ def run_intrinsics_attempt(
     camera: Camera,
     fixed_controls_confirmed: bool,
     log_path: Path,
+    checkpoint_path: Path | None = None,
     cancel: CancelCheck | None = None,
 ) -> IntrinsicsAttempt:
     """Fit archived board views and keep a local log for successful and failed attempts."""
@@ -1283,6 +1324,10 @@ def run_intrinsics_attempt(
         "stage": "intrinsics",
         "started_at": started.isoformat().replace("+00:00", "Z"),
         "status": result.status,
+        "rms_limits_px": {
+            "training": intrinsics.TRAINING_RMS_LIMIT_PX,
+            "holdout": intrinsics.HOLDOUT_RMS_LIMIT_PX,
+        },
         "diagnostics": [asdict(item) for item in result.diagnostics],
         "fit": None
         if result.profile is None
@@ -1305,7 +1350,25 @@ def run_intrinsics_attempt(
             (json.dumps(log, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
             overwrite=False,
         )
-    return IntrinsicsAttempt(result, log_path if detail is None else None, detail)
+    checkpoint_error = None
+    if (
+        checkpoint_path is not None
+        and result.status == "success"
+        and result.profile is not None
+    ):
+        try:
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            checkpoint_error = diagnostic(
+                "WRITE_FAILED", "export", str(error), artifact=str(checkpoint_path)
+            )
+        else:
+            checkpoint_error = atomic_publish(
+                checkpoint_path, result.profile.data, overwrite=True
+            )
+    return IntrinsicsAttempt(
+        result, log_path if detail is None else None, detail, checkpoint_error
+    )
 
 
 def calibrate_plane(

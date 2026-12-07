@@ -26,8 +26,9 @@ from datumtrace.project.wire import (
 _TRAIN_COUNT = 25
 _HOLDOUT_COUNT = 5
 _TRAIN_VIEW_LIMIT = 1.0
-_TRAIN_LIMIT = 0.50
-_HOLDOUT_LIMIT = 0.70
+# Temporary workflow limit approved for testing beyond intrinsics (D40).
+TRAINING_RMS_LIMIT_PX = 1.00
+HOLDOUT_RMS_LIMIT_PX = 0.70
 _CRITERIA = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 100, 1e-10)
 CancelCheck = Callable[[], bool]
 
@@ -392,11 +393,11 @@ def calibrate_intrinsics(
             errors.append(_holdout_error(view, fit))
         holdout_rms = _rms(errors)
         training_rms = _rms(fit.errors)
-        if training_rms > _TRAIN_LIMIT or holdout_rms > _HOLDOUT_LIMIT:
+        if training_rms > TRAINING_RMS_LIMIT_PX or holdout_rms > HOLDOUT_RMS_LIMIT_PX:
             failures = []
             for label, rms, limit in (
-                ("Training", training_rms, _TRAIN_LIMIT),
-                ("Independent hold-out", holdout_rms, _HOLDOUT_LIMIT),
+                ("Training", training_rms, TRAINING_RMS_LIMIT_PX),
+                ("Independent hold-out", holdout_rms, HOLDOUT_RMS_LIMIT_PX),
             ):
                 comparison = "exceeds" if rms > limit else "is within"
                 failures.append(
