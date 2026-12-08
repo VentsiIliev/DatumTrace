@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 
 from datumtrace.app_jobs import JobOutcome, JobToken, SingleWorker
@@ -1217,6 +1218,26 @@ def convert_workspace_capture(
     reuse_workflow_reference: bool = False,
 ) -> Result[WorkspaceConversion]:
     """Detect, reconstruct and audit the current camera capture before review."""
+    started = phase_started = perf_counter()
+    phase = "prepare"
+    timings: dict[str, float] = {}
+
+    def finish_phase(next_phase: str) -> float:
+        nonlocal phase, phase_started
+        now = perf_counter()
+        timings[phase] = (now - phase_started) * 1000
+        phase, phase_started = next_phase, now
+        return (now - started) * 1000
+
+    def log_timing(outcome: str) -> None:
+        total = finish_phase("")
+        logging.getLogger("datumtrace.conversion").info(
+            "Convert %s revision=%d total_ms=%.1f %s",
+            outcome,
+            snapshot.revision,
+            total,
+            " ".join(f"{name}_ms={elapsed:.1f}" for name, elapsed in timings.items()),
+        )
 
     def prepare() -> tuple[
         WireDocument, BaselineReview, tuple[Line | Arc | Circle, ...], bool
@@ -1298,6 +1319,7 @@ def convert_workspace_capture(
             pose_id=capture.pose_id,
             stored_path=area_path,
         )
+        finish_phase("detect")
         detected = detect(
             frame,
             profile,
@@ -1308,6 +1330,7 @@ def convert_workspace_capture(
         if detected.rings is None:
             raise ContractError(detected.diagnostics[0])
         rings = detected.rings.to_document()
+        finish_phase("cad_review")
         review = _preview_baseline(
             rings,
             reconstruction_settings(settings),
@@ -1315,12 +1338,15 @@ def convert_workspace_capture(
             allow_unverified=False,
             report_requested=False,
         )
+        finish_phase("preview_geometry")
         return rings, review, dxf_preview_primitives(review.dxf), reused
 
     prepared = contract_result(prepare)
     if isinstance(prepared, Failure):
+        log_timing(f"failed stage={phase} code={prepared.diagnostics[0].code}")
         return prepared
     rings, review, preview_geometry, reused = prepared.value
+    finish_phase("save")
     committed = store.commit(
         expected_revision=snapshot.revision,
         assets={
@@ -1329,7 +1355,9 @@ def convert_workspace_capture(
         },
     )
     if isinstance(committed, Failure):
+        log_timing(f"failed stage={phase} code={committed.diagnostics[0].code}")
         return committed
+    log_timing("completed")
     return Ok(
         WorkspaceConversion(committed.value, review, preview_geometry, reused),
         review.publication_blocks,

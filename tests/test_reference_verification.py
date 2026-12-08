@@ -126,8 +126,9 @@ def test_workflow_reference_tolerance_is_retained_through_conversion(profile):
 
 
 def test_reuse_workflow_reference_requires_matching_setup_and_keeps_real_evidence(
-    profile, tmp_path
+    profile, tmp_path, caplog
 ):
+    caplog.set_level("INFO", logger="datumtrace.conversion")
     verification_frame = _frame(_image())
     workflow = _verify(verification_frame, profile, workflow_testing=True)
     strict = _verify(verification_frame, profile)
@@ -192,6 +193,20 @@ def test_reuse_workflow_reference_requires_matching_setup_and_keeps_real_evidenc
     assert isinstance(convert(source, reuse=False), app.Failure)
     converted = convert(source)
     assert isinstance(converted, app.Ok), converted
+    log = caplog.messages[-1]
+    assert log.startswith(f"Convert completed revision={source.revision} ")
+    assert {field.split("=")[0] for field in log.split()[3:]} == {
+        "total_ms",
+        "prepare_ms",
+        "detect_ms",
+        "cad_review_ms",
+        "preview_geometry_ms",
+        "save_ms",
+    }
+    assert any(
+        "Convert failed stage=prepare code=STALE_CALIBRATION" in message
+        for message in caplog.messages
+    )
     assert converted.value.reference_reused
     updated = converted.value.snapshot
     assert updated.asset_path("profile_path") == source.asset_path("profile_path")
@@ -631,6 +646,7 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         )
         window._convert_button.click()
         until(window._export_button.isEnabled)
+        assert "Convert took " in window._status.text()
         assert window._cad_panel.isVisible()
         view = window._cad_view
         assert view._outline is not None

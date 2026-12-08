@@ -109,6 +109,13 @@ With setup verified, the operator workflow is:
    measured rings when you change the tolerance.
 3. **Export…** saves the displayed candidate after you inspect it and choose a destination.
 
+The status bar shows how long **Convert** took through the preview update.
+Launch `datumtrace gui` from a terminal to see a timestamped timing breakdown
+for each conversion. The worker logs preparation, detection, CAD fitting and DXF
+checks, vector preview preparation, and saving in milliseconds. Failed attempts
+include their stage and diagnostic code. To keep the output, run
+`datumtrace gui 2>&1 | tee conversion.log`.
+
 DatumTrace manages the local workspace under
 `${XDG_DATA_HOME:-$HOME/.local/share}/datumtrace/workspace`. Each capture preserves
 the original PNG and its device, mode, control readbacks, UTC time, SHA-256,

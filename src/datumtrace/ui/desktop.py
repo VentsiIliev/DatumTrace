@@ -6,6 +6,7 @@ users do not need Qt, a display server, or camera hardware.
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -13,6 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
+from time import perf_counter
 from typing import TypeVar, cast
 from urllib.parse import quote
 from uuid import uuid4
@@ -1762,6 +1764,16 @@ class MainWindow(QMainWindow):
         session_id = camera.session_id
         confirmed = self._confirmed_session == session_id
         reuse_reference = self._reuse_reference_action.isChecked()
+        started = perf_counter()
+
+        def finished(
+            conversion: app.WorkspaceConversion, details: tuple[app.Diagnostic, ...]
+        ) -> None:
+            self._show_conversion(conversion, details)
+            elapsed = (perf_counter() - started) * 1000
+            self._status.setText(
+                f"{self._status.text()} Convert took {elapsed:.0f} ms."
+            )
 
         self._start_operation(
             lambda: app.convert_workspace_capture(
@@ -1771,7 +1783,7 @@ class MainWindow(QMainWindow):
                 fixed_controls_confirmed=confirmed,
                 reuse_workflow_reference=reuse_reference,
             ),
-            self._show_conversion,
+            finished,
         )
 
     def _show_conversion(
@@ -2117,7 +2129,17 @@ def run_desktop(project: Path | None = None) -> int:
                 return 1
     window = MainWindow(project, live=True)
     window.show()
-    return application.exec()
+    logger = logging.getLogger("datumtrace.conversion")
+    previous_level = logger.level
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        return application.exec()
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
 
 
 if __name__ == "__main__":
