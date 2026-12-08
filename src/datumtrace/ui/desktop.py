@@ -381,7 +381,7 @@ class CalibrationWizard(QDialog):
     def _build_reference_page(self) -> None:
         _, form = self._page(
             "6 · Reference verification",
-            "Place the independently measured rectangle inside the Work Area and capture it. Saving requires passing the ±0.30 mm check.",
+            "Place the independently measured rectangle inside the Work Area and capture it. Rounded corners are allowed when all four sides have straight sections. Saving requires passing the ±0.30 mm check.",
         )
         self._reference_image = self._add_path(form, "Reference image")
         self._capture_reference = QPushButton("Capture reference", self)

@@ -34,17 +34,22 @@ def profile():
     return result.value
 
 
-def _image(angle=0.37, *, center=(160, 140), length=30.0, short=20.0, hole=False):
+def _image(
+    angle=0.37, *, center=(160, 140), length=30.0, short=20.0, hole=False, radius=0.0
+):
     y, x = np.indices((HEIGHT, WIDTH), dtype=np.float64)
     x -= center[0]
     y -= center[1]
     count = np.zeros_like(x)
+    radius_px = radius / 0.2
     offsets = (np.arange(8) + 0.5) / 8 - 0.5
     for dy in offsets:
         for dx in offsets:
             u = (x + dx) * np.cos(angle) + (y + dy) * np.sin(angle)
             v = (y + dy) * np.cos(angle) - (x + dx) * np.sin(angle)
-            count += (np.abs(u) <= length / 0.4) & (np.abs(v) <= short / 0.4)
+            corner_x = np.maximum(np.abs(u) - length / 0.4 + radius_px, 0)
+            corner_y = np.maximum(np.abs(v) - short / 0.4 + radius_px, 0)
+            count += np.hypot(corner_x, corner_y) <= radius_px
     image = np.rint(240 - 220 * count / 64).astype(np.uint8)
     if hole:
         cv2.circle(image, center, 18, 240, -1)
@@ -73,6 +78,28 @@ def _verify(frame, profile, reference=REFERENCE, *, work_area=None):
         verified_at=VERIFIED_AT,
         work_area=work_area,
     )
+
+
+@pytest.mark.parametrize("angle", [0.0, 0.37, 1.6])
+def test_rounded_reference_fits_original_straight_sides(profile, angle):
+    frame = _frame(_image(angle, radius=4.0))
+    result = _verify(frame, profile)
+    assert result.status == "success", result.diagnostics
+    assert result.profile is not None
+    assert result.profile.as_dict()["verification"]["measured_mm"] == pytest.approx(
+        REFERENCE.length_mm, abs=0.15
+    )
+    wrong = _verify(frame, profile, replace(REFERENCE, short_side_mm=21.0))
+    assert wrong.status == "failed"
+    assert "Measured short side" in wrong.diagnostics[0].message
+
+
+def test_oval_cannot_pass_as_a_rounded_reference(profile):
+    image = np.full((HEIGHT, WIDTH), 240, np.uint8)
+    cv2.ellipse(image, (160, 140), (75, 50), 20, 0, 360, 20, -1)
+    result = _verify(_frame(image), profile)
+    assert result.status == "failed"
+    assert "straight side sections" in result.diagnostics[0].message
 
 
 def test_reference_work_area_excludes_panel_frame_and_preserves_clipping(

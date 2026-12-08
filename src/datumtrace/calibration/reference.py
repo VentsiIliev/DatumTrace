@@ -34,6 +34,8 @@ from datumtrace.vision.pixels import full_frame_contours, undistort
 from datumtrace.vision.roi import resolve_work_area
 
 _REFERENCE_LIMIT_MM = Decimal("0.30")
+_ROUNDED_SIDE_MIN_SPAN = 0.40
+_ROUNDED_SIDE_RESIDUAL_MM = 0.15
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,8 +77,16 @@ def _rectangle_sides(measured: Points) -> tuple[float, float]:
         or not proposal.equals(proposal.convex_hull)
     ):
         raise ValueError("The reference does not have a convex rectangle proposal.")
-    if len(vertices) != 4:
+    if len(vertices) < 4:
         raise ValueError("The reference does not have four identifiable edges.")
+    rounded = len(vertices) > 4
+    if rounded:
+        # A rounded outline can still have four straight flanks. Use its
+        # enclosing rectangle only to propose the sides and exclude the corners.
+        box = polygon.minimum_rotated_rectangle
+        if not isinstance(box, Polygon):
+            raise ValueError("The reference does not have four identifiable edges.")
+        vertices = np.asarray(box.exterior.coords, dtype=np.float64)[:-1]
 
     edges = np.roll(vertices, -1, axis=0) - vertices
     difference = measured[:, None, :] - vertices[None, :, :]
@@ -85,13 +95,13 @@ def _rectangle_sides(measured: Points) -> tuple[float, float]:
     )
     distance = np.sum((difference - parameter[..., None] * edges) ** 2, axis=2)
     nearest = np.argmin(distance, axis=1)
+    trim = 0.25 if rounded else 0.05
     normals = []
     offsets = []
     for edge_index in range(4):
         t = parameter[:, edge_index]
-        samples = np.unique(
-            measured[(nearest == edge_index) & (t >= 0.05) & (t <= 0.95)], axis=0
-        )
+        selected = (nearest == edge_index) & (t >= trim) & (t <= 1 - trim)
+        samples = np.unique(measured[selected], axis=0)
         if len(samples) < 3:
             raise ValueError(
                 "A reference edge has fewer than three distinct supporting samples."
@@ -99,6 +109,13 @@ def _rectangle_sides(measured: Points) -> tuple[float, float]:
         center = samples.mean(axis=0)
         _, _, vectors = np.linalg.svd(samples - center, full_matrices=False)
         normal = vectors[-1]
+        if rounded and (
+            np.ptp(t[selected]) < _ROUNDED_SIDE_MIN_SPAN
+            or np.max(np.abs((samples - center) @ normal)) > _ROUNDED_SIDE_RESIDUAL_MM
+        ):
+            raise ValueError(
+                "The reference needs four sufficiently long, straight side sections."
+            )
         normals.append(normal)
         offsets.append(float(normal @ center))
 
@@ -245,14 +262,19 @@ def verify_reference(
             > _REFERENCE_LIMIT_MM
         ):
             raise ValueError(
-                "The measured short side does not match the declared reference."
+                f"Measured short side {short:.3f} mm is outside the ±0.30 mm tolerance "
+                f"for the declared {reference.short_side_mm:.3f} mm. "
+                f"Measured long side {long:.3f} mm."
             )
         measured = long
         if (
             abs(Decimal(str(long)) - Decimal(str(reference.length_mm)))
             > _REFERENCE_LIMIT_MM
         ):
-            reason = "The measured long side differs from the declared reference by more than 0.30 mm."
+            reason = (
+                f"Measured long side {long:.3f} mm is outside the ±0.30 mm tolerance "
+                f"for the declared {reference.length_mm:.3f} mm."
+            )
     except ContractError as error:
         reason = error.detail.message
     except (ValueError, cv2.error, np.linalg.LinAlgError) as error:
