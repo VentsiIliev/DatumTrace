@@ -10,8 +10,9 @@ from typing import TypeAlias
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import least_squares  # type: ignore[import-untyped]
+from shapely import distance  # type: ignore[import-untyped]
+from shapely import points as shapely_points
 from shapely.geometry import LineString, Polygon  # type: ignore[import-untyped]
-from shapely.geometry import Point as ShapelyPoint  # type: ignore[import-untyped]
 
 from datumtrace.diagnostics import ContractError, Diagnostic, diagnostic
 from datumtrace.geometry.rings import MetricRing
@@ -22,7 +23,7 @@ from datumtrace.vision.detection import DetectionSettings, Provenance, Rings
 
 Point = tuple[float, float]
 Array = NDArray[np.float64]
-RECONSTRUCTION_ID = "datumtrace-cad-fit-v2"
+RECONSTRUCTION_ID = "datumtrace-cad-fit-v3"
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,8 +346,7 @@ def _ring_path(primitives: tuple[Primitive, ...]) -> Array:
 
 
 def _point_deviation(source: Array, candidate: Array) -> Array:
-    line = LineString(candidate)
-    return np.asarray([line.distance(ShapelyPoint(p)) for p in source])
+    return np.asarray(distance(shapely_points(source), LineString(candidate)))
 
 
 def _dp_chain(points: Array, tolerance: float) -> Array:
@@ -387,9 +387,17 @@ def _closed_dp(points: Array, tolerance: float) -> Array:
     return output
 
 
-def _anchored_arc(span: Array, ccw: bool, tolerance: float) -> Arc | None:
-    proposal = _arc_fit(span, ccw)
-    if proposal is None or float(np.max(proposal[1])) > tolerance:
+def _anchored_arc(span: Array, tolerance: float) -> Arc | None:
+    if len(span) < 8:
+        return None
+    proposal = _circle_fit(span)
+    if proposal is None or float(np.max(np.abs(proposal[2]))) > tolerance:
+        return None
+    proposed_center = np.asarray(proposal[0])
+    vectors = span - proposed_center
+    angles = np.unwrap(np.arctan2(vectors[:, 1], vectors[:, 0]))
+    ccw = bool(angles[-1] > angles[0])
+    if _arc_from_circle(span, proposal[0], proposal[1], ccw) is None:
         return None
     # Constrain the center to the endpoint chord's perpendicular bisector so
     # the arc joins the neighboring segments at the original split points.
@@ -406,7 +414,7 @@ def _anchored_arc(span: Array, ccw: bool, tolerance: float) -> Arc | None:
             half_length, offset[0]
         )
 
-    initial = float((np.asarray(proposal[0].center_mm) - midpoint) @ normal)
+    initial = float((proposed_center - midpoint) @ normal)
     fitted = least_squares(residual, np.array([initial]), max_nfev=25)
     if not fitted.success or float(np.max(np.abs(fitted.fun))) > tolerance:
         return None
@@ -424,43 +432,48 @@ def _anchored_arc(span: Array, ccw: bool, tolerance: float) -> Arc | None:
     return arc
 
 
-def _recover_corner_arcs(
-    points: Array, simplified: Array, ccw: bool, tolerance: float
+def _recover_fallback_spans(
+    points: Array, simplified: Array, tolerance: float, corners: list[int]
 ) -> tuple[Primitive, ...] | None:
-    """Replace chains of short fallback chords between long sides with arcs."""
-    lengths = np.linalg.norm(np.roll(simplified, -1, axis=0) - simplified, axis=1)
-    perimeter = float(lengths.sum())
-    straight = lengths >= 0.06 * perimeter
-    if np.count_nonzero(straight) < 2 or float(lengths[straight].sum()) < perimeter / 2:
-        return None
-    # Begin just after a long side so the final-to-first rounded corner has
-    # the same search range as the other corners.
-    start = int(np.flatnonzero(straight)[0]) + 1
-    ordered = np.roll(simplified, -start, axis=0)
-    straight = np.roll(straight, -start)
+    """Combine fallback chords wherever the unchanged source supports a primitive."""
+    chord_lengths = np.linalg.norm(np.roll(simplified, -1, axis=0) - simplified, axis=1)
+    ordered = np.roll(simplified, -int(np.argmax(chord_lengths)), axis=0)
     vertices = np.vstack((ordered, ordered[0]))
     source_indexes = {tuple(point): index for index, point in enumerate(points)}
     anchors = [source_indexes[tuple(vertex)] for vertex in vertices]
-    stops = np.flatnonzero(straight)
+    corner_mask = np.zeros(len(points), dtype=bool)
+    corner_mask[corners] = True
     primitives: list[Primitive] = []
     cursor = 0
     while cursor < len(ordered):
-        next_side = int(stops[np.searchsorted(stops, cursor)])
-        for end in range(min(next_side, cursor + 24), cursor + 1, -1):
-            first, last = anchors[cursor], anchors[end]
-            indexes = np.arange(first, first + (last - first) % len(points) + 1)
-            arc = _anchored_arc(points[indexes % len(points)], ccw, tolerance)
-            if arc is not None:
-                primitives.append(arc)
+        first = anchors[cursor]
+        for end in range(min(len(ordered), cursor + 24), cursor + 1, -1):
+            last = anchors[end]
+            indexes = np.arange(first, first + (last - first) % len(points) + 1) % len(
+                points
+            )
+            if np.any(corner_mask[indexes[1:-1]]):
+                continue
+            span = points[indexes]
+            line = Line(tuple(span[0]), tuple(span[-1]))
+            if (
+                np.linalg.norm(span[-1] - span[0]) >= 0.5
+                and float(np.max(_point_deviation(span, span[[0, -1]]))) <= tolerance
+                and float(np.max(_point_deviation(_sample_primitive(line), span)))
+                <= tolerance
+            ):
+                candidate: Primitive | None = line
+            else:
+                candidate = _anchored_arc(span, tolerance)
+            if candidate is not None:
+                primitives.append(candidate)
                 cursor = end
                 break
         else:
             a, b = vertices[cursor : cursor + 2]
             primitives.append(Line(tuple(a), tuple(b)))
             cursor += 1
-    return (
-        tuple(primitives) if any(isinstance(item, Arc) for item in primitives) else None
-    )
+    return tuple(primitives) if len(primitives) < len(simplified) else None
 
 
 def _fit_ring(
@@ -556,8 +569,8 @@ def _fit_ring(
             and abs(polygon.area - Polygon(points).area) / Polygon(points).area <= 0.005
         ):
             if recover_arcs:
-                mixed = _recover_corner_arcs(
-                    points, simplified, ring.role == "outer", fallback_tolerance
+                mixed = _recover_fallback_spans(
+                    points, simplified, fallback_tolerance, corners
                 )
                 if mixed is not None:
                     sampled = _ring_path(mixed)
@@ -623,9 +636,7 @@ def reconstruct(
     candidate_polygons = [Polygon(points) for points in sampled]
     if not _rings_keep_topology(candidate_polygons):
         for index, candidate in enumerate(candidate_rings):
-            if candidate.fallback and any(
-                isinstance(item, Arc) for item in candidate.primitives
-            ):
+            if candidate.fallback and not isinstance(candidate.primitives[0], Polyline):
                 candidate_rings[index], sampled[index], _ = _fit_ring(
                     rings.rings[index], settings, recover_arcs=False
                 )

@@ -137,6 +137,27 @@ def test_tolerance_change_refits_without_replacing_measured_rings(tmp_path) -> N
     assert isinstance(exported, app.Ok)
 
 
+def test_fallback_recovers_arc_in_a_concave_notch() -> None:
+    angles = np.linspace(0, -np.pi, 61)
+    notch = tuple(zip(15 + 5 * np.cos(angles), 20 + 5 * np.sin(angles), strict=True))
+    outline = ((0.0, 0.0), (30.0, 0.0), (30.0, 20.0), *notch, (0.0, 20.0))
+    result = app.reconstruct(_synthetic_rings(outline), _settings())
+    assert isinstance(result, app.Ok)
+    geometry = result.value
+    arcs = [
+        item
+        for item in geometry.candidate.rings[0].primitives
+        if isinstance(item, app.Arc)
+    ]
+    assert len(arcs) == 1
+    np.testing.assert_allclose(arcs[0].sweep_rad, -np.pi, atol=1e-8)
+    assert geometry.stats.max_deviation_mm <= 0.1
+    [entity] = ezdxf.read(
+        StringIO(write_geometry_dxf(geometry).data.decode("ascii"))
+    ).modelspace()
+    assert sum(bulge < 0 for _, _, bulge in entity.get_points("xyb")) == 1
+
+
 def test_full_circle_uses_circle_primitive() -> None:
     angles = np.linspace(0.0, 2.0 * np.pi, 96, endpoint=False)
     points = tuple((20.0 + 5.0 * np.cos(a), 30.0 + 5.0 * np.sin(a)) for a in angles)

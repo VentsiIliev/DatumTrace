@@ -63,5 +63,6 @@ Revision 1.3
 | D47 | Recover tangent rounded corners as endpoint-constrained arcs from validated fallback spans on outlines with long straight sides. Preserve the tolerance, topology, and fallback diagnostics. |
 | D48 | Render the desktop DXF preview from reopened export primitives with mm coordinates and optional vertex markers. Expose CAD fit tolerance in Setup and refit current measured rings without replacing them. |
 | D49 | Allow workspace opt-in to reuse a passing workflow-testing reference across acquisition sessions when the operator confirms the physical setup is fixed and recorded camera readbacks match. Retain the original reference observations and record their session. Strict verification and failed checks remain ineligible. |
+| D50 | Recover finite lines and arcs from contiguous fallback chords on general outlines, including concave spans. Check original samples against the same effective tolerance and keep detected corners and topology. |
 
 D16–D18 record owner-confirmed decisions. The remaining review resolutions were made under the owner's delegation for revision 1.3. Reopen a decision through an ADR and update the traceability table in [Verification](11-verification.md). The owner signs off on the measured envelope, G1, G2, and any later change to release scope or accuracy claims.
