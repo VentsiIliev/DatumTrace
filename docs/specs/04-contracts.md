@@ -37,6 +37,8 @@ Verification with an explicit Work Area includes its canonical digest in optiona
 
 Temporary desktop workflow testing evidence records `reference_tolerance_mm: 2.0`. Readers use the declared tolerance for that evidence. An absent field means the standard 0.30 mm limit. Workflow testing evidence does not establish G1.
 
+An archived workflow conversion that reuses a saved reference stores the original acquisition session in `reused_reference_session_id`. Its `session_id` identifies the new capture session. Reference image identity, dimensions and `verified_at` remain those of the original reference check. The workspace's saved profile remains unchanged.
+
 `reference.json` contains `reference_id`, `feature_id`, `kind: "rectangle_long_side"`, `length_mm` and `short_side_mm` with `length_mm > short_side_mm > 0`, and `measurement_id` identifying the independent measurement. The short-side value disambiguates the artifact and is recorded in evidence.
 
 ### Settings, Work Area and project manifest

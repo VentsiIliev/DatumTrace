@@ -1301,6 +1301,11 @@ class MainWindow(QMainWindow):
         self._setup_menu.addAction("Work Area…", self._edit_work_area)
         self._setup_menu.addAction("CAD fit tolerance…", self._edit_fit_tolerance)
         self._setup_menu.addAction("Verify camera session…", self._verify_session)
+        self._reuse_reference_action = self._setup_menu.addAction(
+            "Reuse saved reference for workflow testing"
+        )
+        self._reuse_reference_action.setCheckable(True)
+        self._reuse_reference_action.triggered.connect(self._set_reference_reuse)
         self._setup_menu.addAction("Import setup image…", self._import_image)
         self._toolbar_buttons: list[QPushButton] = []
         for label, callback in (
@@ -1400,6 +1405,13 @@ class MainWindow(QMainWindow):
     def _open_project(self, path: Path) -> None:
         try:
             self._store = ProjectStore.open(path)
+            self._reuse_reference_action.setChecked(
+                bool(
+                    self._preferences.value(
+                        self._reference_reuse_key(), False, type=bool
+                    )
+                )
+            )
             self._reset_project_worker()
             self._refresh_project()
             source = app.load_project_source(self._store.snapshot())
@@ -1713,6 +1725,34 @@ class MainWindow(QMainWindow):
             finished,
         )
 
+    def _reference_reuse_key(self) -> str:
+        assert self._store is not None
+        return f"workspaces/{quote(str(self._store.root), safe='')}/reuse_workflow_reference"
+
+    def _set_reference_reuse(self, enabled: bool) -> None:
+        if self._store is None:
+            self._reuse_reference_action.setChecked(False)
+            return
+        if (
+            enabled
+            and QMessageBox.question(
+                self,
+                "Reuse saved reference for workflow testing",
+                "Reuse the last passing test reference when the camera readbacks match? "
+                "Enable this only while the camera mount, work surface, optics and unreadable controls remain fixed.",
+                defaultButton=QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            self._reuse_reference_action.setChecked(False)
+            return
+        self._preferences.setValue(self._reference_reuse_key(), enabled)
+        self._status.setText(
+            "Workflow testing will reuse a passing reference for a matching setup."
+            if enabled
+            else "Reference reuse is off. Verify a new camera session before converting."
+        )
+
     def _convert(self) -> None:
         store, panel = self._store, self._camera_panel
         camera = None if panel is None else panel.live_camera
@@ -1721,6 +1761,7 @@ class MainWindow(QMainWindow):
         snapshot = store.snapshot()
         session_id = camera.session_id
         confirmed = self._confirmed_session == session_id
+        reuse_reference = self._reuse_reference_action.isChecked()
 
         self._start_operation(
             lambda: app.convert_workspace_capture(
@@ -1728,6 +1769,7 @@ class MainWindow(QMainWindow):
                 snapshot,
                 session_id=session_id,
                 fixed_controls_confirmed=confirmed,
+                reuse_workflow_reference=reuse_reference,
             ),
             self._show_conversion,
         )
@@ -1743,11 +1785,14 @@ class MainWindow(QMainWindow):
         if was_hidden:
             self._splitter.setSizes(self._splitter_sizes)
         self._cad_view.show_geometry(conversion.preview_geometry)
-        self._status.setText(
-            "DXF preview ready. Choose Export to review and save."
-            if not details
-            else " · ".join(item.message for item in details)
-        )
+        if details:
+            self._status.setText(" · ".join(item.message for item in details))
+        elif conversion.reference_reused:
+            self._status.setText(
+                "DXF preview ready. Saved reference reused for workflow testing."
+            )
+        else:
+            self._status.setText("DXF preview ready. Choose Export to review and save.")
 
     def _edit_fit_tolerance(self) -> None:
         store = self._store

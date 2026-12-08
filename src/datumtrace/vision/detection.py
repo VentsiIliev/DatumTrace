@@ -143,6 +143,10 @@ class Rings:
                 verification["reference_tolerance_mm"] = (
                     verification_record.reference_tolerance_mm
                 )
+            if verification_record.reused_reference_session_id is not None:
+                verification["reused_reference_session_id"] = (
+                    verification_record.reused_reference_session_id
+                )
         work_area = None if inputs.work_area is None else inputs.work_area.as_dict()
         values: JsonObject = {
             "schema": 1,

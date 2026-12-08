@@ -58,13 +58,24 @@ class Verification:
     status: Literal["passed", "failed", "stale"]
     work_area_sha256: Digest | None = None
     reference_tolerance_mm: float | None = None
+    reused_reference_session_id: str | None = None
 
     @classmethod
     def _from_values(cls, values: JsonObject) -> "Verification":
         return cls(**{**values, "verified_at": parse_timestamp(values["verified_at"])})
 
     def has_passing_residual(self) -> bool:
-        if self.status != "passed" or self.measured_mm is None:
+        if (
+            self.status != "passed"
+            or self.measured_mm is None
+            or (
+                self.reused_reference_session_id is not None
+                and (
+                    self.reference_tolerance_mm is None
+                    or self.reused_reference_session_id == self.session_id
+                )
+            )
+        ):
             return False
         tolerance = (
             REFERENCE_LIMIT_MM

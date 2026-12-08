@@ -125,6 +125,92 @@ def test_workflow_reference_tolerance_is_retained_through_conversion(profile):
     assert isinstance(app.encode_contract(app.Slot.CALIBRATION, altered), app.Failure)
 
 
+def test_reuse_workflow_reference_requires_matching_setup_and_keeps_real_evidence(
+    profile, tmp_path
+):
+    verification_frame = _frame(_image())
+    workflow = _verify(verification_frame, profile, workflow_testing=True)
+    strict = _verify(verification_frame, profile)
+    failed = _verify(
+        verification_frame,
+        profile,
+        replace(REFERENCE, short_side_mm=25.0),
+        workflow_testing=True,
+    )
+    assert workflow.profile is not None and workflow.status == "success"
+    assert strict.profile is not None and strict.status == "success"
+    assert failed.profile is not None and failed.status == "failed"
+    store = app.ProjectStore.create(tmp_path, created_at=VERIFIED_AT)
+    original = workflow.profile.as_dict()
+    session_id = "reopened-camera"
+    control_readbacks = original["camera"]["controls"]
+    acquired_at = VERIFIED_AT + timedelta(seconds=1)
+    success, pixels = cv2.imencode(".png", _image(length=24, short=16, hole=True))
+    assert success
+    data = pixels.tobytes()
+
+    def stage(saved_profile, controls):
+        outcome = store.commit(
+            expected_revision=store.snapshot().revision,
+            assets={
+                "profile_path": saved_profile.data,
+                "source_path": data,
+                "rings_path": None,
+            },
+            camera_metadata=json.dumps(
+                {
+                    "captured_at": acquired_at.isoformat().replace("+00:00", "Z"),
+                    "source_id": original["camera"]["source_id"],
+                    "session_id": session_id,
+                    "image_sha256": sha256(data).hexdigest(),
+                    "image_size": [WIDTH, HEIGHT],
+                    "controls": controls,
+                }
+            ).encode(),
+        )
+        assert isinstance(outcome, app.Ok)
+        return outcome.value
+
+    def convert(snapshot, reuse=True):
+        return app.convert_workspace_capture(
+            store,
+            snapshot,
+            session_id=session_id,
+            fixed_controls_confirmed=False,
+            reuse_workflow_reference=reuse,
+        )
+
+    for rejected, controls in (
+        (strict.profile, control_readbacks),
+        (failed.profile, control_readbacks),
+        (workflow.profile, {**control_readbacks, "gain": 99.0}),
+    ):
+        outcome = convert(stage(rejected, controls))
+        assert isinstance(outcome, app.Failure)
+        assert outcome.diagnostics[0].code == "STALE_CALIBRATION", outcome.diagnostics
+    source = stage(workflow.profile, control_readbacks)
+    assert isinstance(convert(source, reuse=False), app.Failure)
+    converted = convert(source)
+    assert isinstance(converted, app.Ok), converted
+    assert converted.value.reference_reused
+    updated = converted.value.snapshot
+    assert updated.asset_path("profile_path") == source.asset_path("profile_path")
+    rings_path = updated.asset_path("rings_path")
+    assert rings_path is not None
+    rings = app.load_contract(app.Slot.RINGS, rings_path)
+    assert isinstance(rings, app.Ok)
+    verification = rings.value.as_dict()["inputs"]["verification"]
+    assert verification == {
+        **original["verification"],
+        "session_id": session_id,
+        "reused_reference_session_id": SESSION,
+    }
+    output = app.publish_workspace_conversion(
+        store, converted.value, tmp_path / "workflow.dxf", overwrite=False
+    )
+    assert isinstance(output, app.Ok)
+
+
 @pytest.mark.parametrize("angle", [0.0, 0.37, 1.6])
 def test_rounded_reference_fits_original_straight_sides(profile, angle):
     frame = _frame(_image(angle, radius=4.0))

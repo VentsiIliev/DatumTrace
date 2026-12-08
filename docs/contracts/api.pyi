@@ -358,6 +358,7 @@ class Verification:
     status: Literal["passed", "failed", "stale"]
     work_area_sha256: Digest | None = None
     reference_tolerance_mm: float | None = None
+    reused_reference_session_id: str | None = None
 
 @dataclass(frozen=True, slots=True)
 class CalibrationProfile:
@@ -733,6 +734,7 @@ class WorkspaceConversion:
     snapshot: ProjectSnapshot
     review: BaselineReview
     preview_geometry: tuple[Line | Arc | Circle, ...] = ()
+    reference_reused: bool = False
 
 def update_workspace_fit_tolerance(
     store: ProjectStore, snapshot: ProjectSnapshot, tolerance_mm: float
@@ -743,6 +745,7 @@ def convert_workspace_capture(
     *,
     session_id: str,
     fixed_controls_confirmed: bool,
+    reuse_workflow_reference: bool = False,
 ) -> Result[WorkspaceConversion]: ...
 def publish_workspace_conversion(
     store: ProjectStore,

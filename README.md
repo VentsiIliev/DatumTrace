@@ -95,6 +95,9 @@ Save calibration once for the fixed setup. **Convert** automatically uses the
 workspace's saved calibration. To check a reopened camera session with the
 same setup, place the independent reference, take a **Capture**, and use
 **Setup → Verify camera session…**. Remove the reference after it passes.
+For workflow testing, **Setup → Reuse saved reference for workflow testing**
+lets you resume after a restart with matching camera readbacks and a passing
+test reference. Turn it off when the setup changes.
 Use **Setup → Calibrate…** again when the setup needs recalibration.
 With setup verified, the operator workflow is:
 

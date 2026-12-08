@@ -1123,6 +1123,7 @@ class WorkspaceConversion:
     snapshot: ProjectSnapshot
     review: BaselineReview
     preview_geometry: tuple[Line | Arc | Circle, ...] = ()
+    reference_reused: bool = False
 
 
 def update_workspace_fit_tolerance(
@@ -1213,11 +1214,12 @@ def convert_workspace_capture(
     *,
     session_id: str,
     fixed_controls_confirmed: bool,
+    reuse_workflow_reference: bool = False,
 ) -> Result[WorkspaceConversion]:
     """Detect, reconstruct and audit the current camera capture before review."""
 
     def prepare() -> tuple[
-        WireDocument, BaselineReview, tuple[Line | Arc | Circle, ...]
+        WireDocument, BaselineReview, tuple[Line | Arc | Circle, ...], bool
     ]:
         profile = _workspace_calibration(snapshot)
         values = profile.as_dict()
@@ -1226,25 +1228,51 @@ def convert_workspace_capture(
             raise ContractError(
                 diagnostic("STALE_CALIBRATION", "calibration", _SYSTEM_NOT_CALIBRATED)
             )
-        frame, camera = _workspace_camera_inputs(snapshot, session_id)
-        if (
-            verification["session_id"] != session_id
-            or verification["status"] != "passed"
-        ):
+        if verification["status"] != "passed":
             raise ContractError(
                 diagnostic(
                     "STALE_CALIBRATION",
                     "calibration",
-                    "Verify this camera session using the saved calibration. Capture the reference, then choose Setup → Verify camera session.",
+                    "The last reference check failed or became stale. Capture the saved reference and verify it before converting.",
                 )
             )
+        frame, camera = _workspace_camera_inputs(snapshot, session_id)
+        reused = False
+        if verification["session_id"] != session_id:
+            if (
+                not reuse_workflow_reference
+                or verification.get("reference_tolerance_mm") is None
+            ):
+                raise ContractError(
+                    diagnostic(
+                        "STALE_CALIBRATION",
+                        "calibration",
+                        "Verify this camera session using the saved calibration. Capture the reference, then choose Setup → Verify camera session.",
+                    )
+                )
+            camera_values = {**asdict(camera), "image_size": list(camera.image_size)}
+            if camera_values != values["camera"]:
+                raise ContractError(
+                    diagnostic(
+                        "STALE_CALIBRATION",
+                        "calibration",
+                        "Camera identity, image size or controls differ from the saved setup. Check Camera settings before verifying again.",
+                    )
+                )
+            original_session = verification.get(
+                "reused_reference_session_id", verification["session_id"]
+            )
+            verification["reused_reference_session_id"] = original_session
+            verification["session_id"] = session_id
+            profile = encode_document(Slot.CALIBRATION, values)
+            reused = True
         capture = issuance.issue_camera_capture(
             frame,
             profile,
             live_camera=camera,
             session_id=session_id,
             pose_id=plane["pose_id"],
-            fixed_controls_confirmed=fixed_controls_confirmed,
+            fixed_controls_confirmed=fixed_controls_confirmed or reused,
             now=datetime.now(UTC),
         )
         settings_path = snapshot.asset_path("settings_path")
@@ -1287,12 +1315,12 @@ def convert_workspace_capture(
             allow_unverified=False,
             report_requested=False,
         )
-        return rings, review, dxf_preview_primitives(review.dxf)
+        return rings, review, dxf_preview_primitives(review.dxf), reused
 
     prepared = contract_result(prepare)
     if isinstance(prepared, Failure):
         return prepared
-    rings, review, preview_geometry = prepared.value
+    rings, review, preview_geometry, reused = prepared.value
     committed = store.commit(
         expected_revision=snapshot.revision,
         assets={
@@ -1303,7 +1331,7 @@ def convert_workspace_capture(
     if isinstance(committed, Failure):
         return committed
     return Ok(
-        WorkspaceConversion(committed.value, review, preview_geometry),
+        WorkspaceConversion(committed.value, review, preview_geometry, reused),
         review.publication_blocks,
     )
 
