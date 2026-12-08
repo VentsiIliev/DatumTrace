@@ -571,6 +571,14 @@ def test_fast_preview_switches_to_new_uncompressed_session(
             window._capture_button.click()
             until(lambda: store.snapshot().revision == 1)
             assert store.snapshot().asset_path("source_path").is_file()
+            until(window._convert_button.isEnabled)
+            window._convert_button.click()
+            until(lambda: "System is not calibrated." in window._status.text())
+            assert "Setup → Calibrate" in window._status.text()
+            assert store.snapshot().revision == 1
+            assert store.snapshot().asset_path("rings_path") is None
+            assert window._cad_panel.isHidden()
+            assert not window._export_button.isEnabled()
         else:
             opened = []
 

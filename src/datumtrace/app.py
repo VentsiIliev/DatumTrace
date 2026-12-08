@@ -967,16 +967,37 @@ def load_project_source(snapshot: ProjectSnapshot) -> Result[SourceCapture | Non
     return contract_result(load)
 
 
+_SYSTEM_NOT_CALIBRATED = (
+    "System is not calibrated. Complete Setup → Calibrate before converting."
+)
+
+
+def _workspace_calibration(snapshot: ProjectSnapshot) -> WireDocument:
+    path = snapshot.asset_path("profile_path")
+    if path is not None:
+        try:
+            profile = read_document(Slot.CALIBRATION, path)
+            validate_relationships(profile, artifact=str(path))
+        except ContractError as error:
+            raise ContractError(
+                diagnostic(
+                    "STALE_CALIBRATION",
+                    "calibration",
+                    f"{_SYSTEM_NOT_CALIBRATED} {error.detail.message}",
+                    artifact=str(path),
+                )
+            ) from error
+        mapping = profile.as_dict()["plane"]
+        if mapping is not None and mapping["status"] == "passed":
+            return profile
+    raise ContractError(
+        diagnostic("STALE_CALIBRATION", "calibration", _SYSTEM_NOT_CALIBRATED)
+    )
+
+
 def _workspace_camera_inputs(
     snapshot: ProjectSnapshot, session_id: str
-) -> tuple[Frame, Camera, WireDocument]:
-    profile_path = snapshot.asset_path("profile_path")
-    if profile_path is None:
-        raise ContractError(
-            diagnostic(
-                "STALE_CALIBRATION", "calibration", "Finish calibration in Setup first."
-            )
-        )
+) -> tuple[Frame, Camera]:
     metadata_path = snapshot.camera_metadata_path()
     source = load_project_source(snapshot)
     if isinstance(source, Failure):
@@ -1012,7 +1033,6 @@ def _workspace_camera_inputs(
     return (
         frame,
         Camera(frame.source_id, frame.image_size, controls, "same_k_bilinear_v1"),
-        read_document(Slot.CALIBRATION, profile_path),
     )
 
 
@@ -1026,7 +1046,8 @@ def verify_workspace_session(
     """Verify a new live session using the captured reference and stored definition."""
 
     def verify() -> tuple[CalibrationResult, WireDocument]:
-        frame, camera, profile = _workspace_camera_inputs(snapshot, session_id)
+        profile = _workspace_calibration(snapshot)
+        frame, camera = _workspace_camera_inputs(snapshot, session_id)
         reference_path = snapshot.reference_path()
         if reference_path is None:
             raise ContractError(
@@ -1129,13 +1150,16 @@ def convert_workspace_capture(
     """Detect, reconstruct and audit the current camera capture before review."""
 
     def prepare() -> tuple[WireDocument, BaselineReview]:
-        frame, camera, profile = _workspace_camera_inputs(snapshot, session_id)
+        profile = _workspace_calibration(snapshot)
         values = profile.as_dict()
         verification, plane = values["verification"], values["plane"]
+        if verification is None:
+            raise ContractError(
+                diagnostic("STALE_CALIBRATION", "calibration", _SYSTEM_NOT_CALIBRATED)
+            )
+        frame, camera = _workspace_camera_inputs(snapshot, session_id)
         if (
-            verification is None
-            or plane is None
-            or verification["session_id"] != session_id
+            verification["session_id"] != session_id
             or verification["status"] != "passed"
         ):
             raise ContractError(

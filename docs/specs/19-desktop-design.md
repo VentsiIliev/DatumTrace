@@ -54,6 +54,7 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 | --- | --- |
 | Launch with a configured camera | Show the live feed and make Capture available when the first frame arrives. |
 | Captured a raw frame | Preserve the original, display it in the camera pane, and make Convert available. Back to live view returns to the running stream. A missing or incompatible setup gives an actionable diagnostic. |
+| Convert without a saved calibration | Show “System is not calibrated” and direct the operator to Setup → Calibrate. Keep the original capture. |
 | Verified session and compatible capture and Work Area | Convert runs detection and reconstruction and displays the audited candidate. |
 | Operator selects Export and a destination | The displayed digest is acknowledged for publication through the revision guard. An existing destination needs explicit overwrite confirmation. |
 | Work Area draft open or stale | The modal editor keeps operator actions unavailable. Stale saved selections block conversion. A committed reset explicitly restores full-frame processing. |
