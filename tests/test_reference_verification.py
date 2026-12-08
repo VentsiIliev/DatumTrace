@@ -69,7 +69,9 @@ def _frame(image):
     )
 
 
-def _verify(frame, profile, reference=REFERENCE, *, work_area=None):
+def _verify(
+    frame, profile, reference=REFERENCE, *, work_area=None, workflow_testing=False
+):
     return app.verify_reference(
         frame,
         profile,
@@ -77,7 +79,50 @@ def _verify(frame, profile, reference=REFERENCE, *, work_area=None):
         session_id=SESSION,
         verified_at=VERIFIED_AT,
         work_area=work_area,
+        workflow_testing=workflow_testing,
     )
+
+
+def test_workflow_reference_tolerance_is_retained_through_conversion(profile):
+    frame = _frame(_image(radius=4.0))
+    declared = replace(REFERENCE, length_mm=31.5, short_side_mm=21.5)
+    assert _verify(frame, profile, declared).status == "failed"
+    result = _verify(frame, profile, declared, workflow_testing=True)
+    assert result.status == "success" and result.profile is not None, result.diagnostics
+    evidence = result.profile.as_dict()["verification"]
+    assert evidence["reference_tolerance_mm"] == 2.0
+    assert app.decode_contract(app.Slot.CALIBRATION, result.profile.data) == app.Ok(
+        result.profile
+    )
+    for outside in (
+        replace(declared, length_mm=32.4),
+        replace(declared, short_side_mm=22.4),
+    ):
+        assert (
+            _verify(frame, profile, outside, workflow_testing=True).status == "failed"
+        )
+
+    captured_at = VERIFIED_AT + timedelta(seconds=1)
+    capture = app.attest_file_capture(
+        frame,
+        result.profile,
+        session_id=SESSION,
+        captured_at=captured_at,
+        confirmed=True,
+        now=captured_at,
+    )
+    assert isinstance(capture, app.Ok)
+    detected = app.detect(
+        frame,
+        result.profile,
+        app.DetectionSettings("auto", "dark_on_light"),
+        capture=capture.value,
+    )
+    assert detected.rings is not None, detected.diagnostics
+    assert detected.rings.to_document().as_dict()["inputs"]["verification"] == evidence
+    altered = result.profile.as_dict()
+    altered["verification"]["reference_tolerance_mm"] = 3.0
+    assert isinstance(app.encode_contract(app.Slot.CALIBRATION, altered), app.Failure)
 
 
 @pytest.mark.parametrize("angle", [0.0, 0.37, 1.6])

@@ -357,6 +357,7 @@ class Verification:
     verified_at: datetime
     status: Literal["passed", "failed", "stale"]
     work_area_sha256: Digest | None = None
+    reference_tolerance_mm: float | None = None
 
 @dataclass(frozen=True, slots=True)
 class CalibrationProfile:
@@ -812,6 +813,7 @@ def verify_reference(
     verified_at: datetime,
     cancel: CancelCheck | None = None,
     work_area: WorkArea | None = None,
+    workflow_testing: bool = False,
 ) -> CalibrationResult: ...
 def save_workspace_calibration(
     store: ProjectStore,

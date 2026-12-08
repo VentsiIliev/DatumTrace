@@ -139,6 +139,10 @@ class Rings:
             }
             if verification_record.work_area_sha256 is not None:
                 verification["work_area_sha256"] = verification_record.work_area_sha256
+            if verification_record.reference_tolerance_mm is not None:
+                verification["reference_tolerance_mm"] = (
+                    verification_record.reference_tolerance_mm
+                )
         work_area = None if inputs.work_area is None else inputs.work_area.as_dict()
         values: JsonObject = {
             "schema": 1,

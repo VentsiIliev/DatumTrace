@@ -5,6 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
+from datumtrace.calibration_limits import REFERENCE_LIMIT_MM
 from datumtrace.diagnostics import ContractError, diagnostic
 from datumtrace.project.wire import (
     Digest,
@@ -17,7 +18,6 @@ from datumtrace.project.wire import (
 )
 
 _CALIBRATION_FIELDS = ("schema", "camera", "board", "intrinsics", "plane")
-_REFERENCE_LIMIT_MM = Decimal("0.30")
 Size = tuple[int, int]
 
 
@@ -57,6 +57,7 @@ class Verification:
     verified_at: datetime
     status: Literal["passed", "failed", "stale"]
     work_area_sha256: Digest | None = None
+    reference_tolerance_mm: float | None = None
 
     @classmethod
     def _from_values(cls, values: JsonObject) -> "Verification":
@@ -65,9 +66,14 @@ class Verification:
     def has_passing_residual(self) -> bool:
         if self.status != "passed" or self.measured_mm is None:
             return False
+        tolerance = (
+            REFERENCE_LIMIT_MM
+            if self.reference_tolerance_mm is None
+            else Decimal(str(self.reference_tolerance_mm))
+        )
         return (
             abs(Decimal(str(self.measured_mm)) - Decimal(str(self.reference_mm)))
-            <= _REFERENCE_LIMIT_MM
+            <= tolerance
         )
 
 

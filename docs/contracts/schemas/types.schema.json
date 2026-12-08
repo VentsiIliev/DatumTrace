@@ -844,6 +844,10 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
+        "reference_tolerance_mm": {
+          "type": "number",
+          "const": 2.0
+        },
         "measured_mm": {
           "anyOf": [
             {

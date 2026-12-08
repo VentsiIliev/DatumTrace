@@ -15,6 +15,10 @@ from datumtrace.calibration.intrinsics import (
     _check_cancel,
     _frame_checks,
 )
+from datumtrace.calibration_limits import (
+    REFERENCE_LIMIT_MM,
+    WORKFLOW_REFERENCE_LIMIT_MM,
+)
 from datumtrace.capture.model import Camera, CameraControls, Frame
 from datumtrace.diagnostics import ContractError, diagnostic
 from datumtrace.geometry.homography import Points, project_points
@@ -33,7 +37,6 @@ from datumtrace.vision.detection import analyze_frame
 from datumtrace.vision.pixels import full_frame_contours, undistort
 from datumtrace.vision.roi import resolve_work_area
 
-_REFERENCE_LIMIT_MM = Decimal("0.30")
 _ROUNDED_SIDE_MIN_SPAN = 0.40
 _ROUNDED_SIDE_RESIDUAL_MM = 0.15
 
@@ -196,6 +199,7 @@ def verify_reference(
     verified_at: datetime,
     cancel: CancelCheck | None,
     work_area: WorkArea | None = None,
+    workflow_testing: bool = False,
 ) -> CalibrationResult:
     _check_cancel(cancel)
     reference_doc = encode_document(Slot.REFERENCE, {"schema": 1, **asdict(reference)})
@@ -254,25 +258,23 @@ def verify_reference(
 
     measured = None
     reason = None
+    tolerance = WORKFLOW_REFERENCE_LIMIT_MM if workflow_testing else REFERENCE_LIMIT_MM
     try:
         short, long = _measure_reference(frame, intrinsics, plane, work_area, signature)
         if (
             not isfinite(short)
             or abs(Decimal(str(short)) - Decimal(str(reference.short_side_mm)))
-            > _REFERENCE_LIMIT_MM
+            > tolerance
         ):
             raise ValueError(
-                f"Measured short side {short:.3f} mm is outside the ±0.30 mm tolerance "
+                f"Measured short side {short:.3f} mm is outside the ±{tolerance:.2f} mm tolerance "
                 f"for the declared {reference.short_side_mm:.3f} mm. "
                 f"Measured long side {long:.3f} mm."
             )
         measured = long
-        if (
-            abs(Decimal(str(long)) - Decimal(str(reference.length_mm)))
-            > _REFERENCE_LIMIT_MM
-        ):
+        if abs(Decimal(str(long)) - Decimal(str(reference.length_mm))) > tolerance:
             reason = (
-                f"Measured long side {long:.3f} mm is outside the ±0.30 mm tolerance "
+                f"Measured long side {long:.3f} mm is outside the ±{tolerance:.2f} mm tolerance "
                 f"for the declared {reference.length_mm:.3f} mm."
             )
     except ContractError as error:
@@ -296,6 +298,8 @@ def verify_reference(
     }
     if work_area is not None:
         evidence["work_area_sha256"] = work_area.to_document().digest
+    if workflow_testing:
+        evidence["reference_tolerance_mm"] = float(tolerance)
     values["verification"] = evidence
     details = (
         ()

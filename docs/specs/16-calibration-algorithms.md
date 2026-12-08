@@ -36,6 +36,8 @@ Project the measured closed contour to plane millimetres. Simplify a **proposal 
 
 If the simplified contour is convex with more than four vertices, use the minimum-area enclosing rectangle as the side proposal. Fit only original samples assigned to the central half of each proposed side. Those samples must span at least 40% of the proposed side length and have maximum perpendicular residual ≤ 0.15 mm to the fitted line. This supports a plate with rounded corners and four measurable straight sides. Compute dimensions from the fitted line intersections and apply the same angle and independent dimension checks.
 
+[D46](02-decisions.md) authorizes a temporary ±2.00 mm tolerance on the declared dimensions for desktop workflow testing. The tolerance on opposite fitted-side agreement and the minimum separation between long and short sides remain 0.30 mm.
+
 ## Handoff tests
 
 M1a exercises a known K and distortion with 25 training and five independent projected views, one bad training fixture and one deliberately noisy held-out pose. M1b exercises the exact frame and hash split, outlier recovery, Y orientation, projective-pole rejection, a rotated rectangle and an ambiguous short/long pair. Use tolerance-based comparisons for model fits and exact checks for IDs, coordinate conventions and failure classifications. The reference suite validates synthetic numerical oracles; it does not supply a printed board, physical dimensions or G1 approval.

@@ -381,7 +381,7 @@ class CalibrationWizard(QDialog):
     def _build_reference_page(self) -> None:
         _, form = self._page(
             "6 · Reference verification",
-            "Place the independently measured rectangle inside the Work Area and capture it. Rounded corners are allowed when all four sides have straight sections. Saving requires passing the ±0.30 mm check.",
+            "Place the independently measured rectangle inside the Work Area and capture it. Rounded corners are allowed when all four sides have straight sections.",
         )
         self._reference_image = self._add_path(form, "Reference image")
         self._capture_reference = QPushButton("Capture reference", self)
@@ -401,6 +401,15 @@ class CalibrationWizard(QDialog):
         self._session_id = QLineEdit(self)
         self._session_id.setPlaceholderText("Current verified capture session ID")
         form.addRow("Session ID", self._session_id)
+        self._reference_testing = QCheckBox(
+            f"Use ±{app.WORKFLOW_REFERENCE_LIMIT_MM:.2f} mm for workflow testing",
+            self,
+        )
+        self._reference_testing.setChecked(True)
+        self._reference_testing.setToolTip(
+            f"Clear this to verify using the ±{app.REFERENCE_LIMIT_MM:.2f} mm qualification limit."
+        )
+        form.addRow(self._reference_testing)
         self._reference_summary = QLabel("Reference has not been measured.", self)
         self._reference_summary.setWordWrap(True)
         form.addRow("Result", self._reference_summary)
@@ -464,6 +473,7 @@ class CalibrationWizard(QDialog):
         )
         self._board_fields.setEnabled(idle)
         self._reference_fields.setEnabled(idle and self._verified_profile is None)
+        self._reference_testing.setEnabled(idle and self._verified_profile is None)
 
     def show_live_preview(self, image: QPixmap) -> None:
         if self._live_preview.isVisible():
@@ -1155,6 +1165,8 @@ class CalibrationWizard(QDialog):
             self._show_stage()
             return
 
+        workflow_testing = self._reference_testing.isChecked()
+
         def operation(_snapshot: object, cancelled: Event) -> object:
             return app.verify_reference(
                 frame,
@@ -1164,6 +1176,7 @@ class CalibrationWizard(QDialog):
                 verified_at=datetime.now(UTC),
                 cancel=cancelled.is_set,
                 work_area=area,
+                workflow_testing=workflow_testing,
             )
 
         def complete(result: object) -> None:
@@ -1191,12 +1204,15 @@ class CalibrationWizard(QDialog):
             declared = evidence["reference_mm"]
             measured = evidence["measured_mm"]
             error = measured - declared
+            tolerance = evidence.get("reference_tolerance_mm", app.REFERENCE_LIMIT_MM)
             self._reference_summary.setText(
                 f"Passed · declared {declared:.3f} mm · measured {measured:.3f} mm · "
-                f"deviation {error:+.3f} mm · limit ±0.30 mm"
+                f"deviation {error:+.3f} mm · limit ±{tolerance:.2f} mm"
             )
             self._status.setText(
-                "All calibration stages passed. Save the verified profile to finish."
+                "Reference passed under the workflow testing limit. Save the profile to test conversion."
+                if workflow_testing
+                else "All calibration stages passed. Save the verified profile to finish."
             )
             self._show_stage()
 

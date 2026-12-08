@@ -1,7 +1,11 @@
 """Immutable limits for calibration fits and their archived evidence."""
 
 from dataclasses import dataclass
+from decimal import Decimal
 from math import isfinite
+
+REFERENCE_LIMIT_MM = Decimal("0.30")
+WORKFLOW_REFERENCE_LIMIT_MM = Decimal("2.00")
 
 
 def _positive_limits(*values: float) -> None:

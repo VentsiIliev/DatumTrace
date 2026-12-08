@@ -19,6 +19,8 @@ from datumtrace.calibration.reference import Reference
 from datumtrace.calibration_limits import (
     DEFAULT_INTRINSICS_LIMITS,
     DEFAULT_PLANE_LIMITS,
+    REFERENCE_LIMIT_MM,
+    WORKFLOW_REFERENCE_LIMIT_MM,
     IntrinsicsLimits,
     PlaneLimits,
 )
@@ -141,6 +143,8 @@ from datumtrace.vision.roi import (
 )
 
 __all__ = [
+    "REFERENCE_LIMIT_MM",
+    "WORKFLOW_REFERENCE_LIMIT_MM",
     "Arc",
     "BaselineDxf",
     "BaselineReview",
@@ -1088,6 +1092,7 @@ def verify_workspace_session(
             session_id=session_id,
             verified_at=datetime.now(UTC),
             work_area=area,
+            workflow_testing=previous.get("reference_tolerance_mm") is not None,
         )
         return fit, reference_doc
 
@@ -1508,6 +1513,7 @@ def verify_reference(
     verified_at: datetime,
     cancel: CancelCheck | None = None,
     work_area: WorkArea | None = None,
+    workflow_testing: bool = False,
 ) -> CalibrationResult:
     """Verify an independent reference at the current calibrated pose."""
     outcome = contract_result(
@@ -1519,6 +1525,7 @@ def verify_reference(
             verified_at=verified_at,
             cancel=cancel,
             work_area=work_area,
+            workflow_testing=workflow_testing,
         )
     )
     if isinstance(outcome, Failure):
