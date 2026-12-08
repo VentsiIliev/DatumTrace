@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from io import StringIO
 
+import ezdxf
 import numpy as np
 from test_detection import _verified_inputs
 
@@ -58,6 +60,42 @@ def test_sharp_rectangle_fits_four_finite_lines() -> None:
         isinstance(primitive, app.Line)
         for primitive in result.value.candidate.rings[0].primitives
     )
+
+
+def test_tangent_rounded_rectangle_exports_four_true_arcs() -> None:
+    radius = 6.0
+    centers = ((54.0, 6.0), (54.0, 34.0), (6.0, 34.0), (6.0, 6.0))
+    rounded = np.concatenate(
+        [
+            np.asarray(center)
+            + radius * np.column_stack((np.cos(angles), np.sin(angles)))
+            for index, center in enumerate(centers)
+            for angles in [np.linspace((index - 1) * np.pi / 2, index * np.pi / 2, 31)]
+        ]
+    )
+    rings = _synthetic_rings(tuple(map(tuple, rounded)))
+    result = app.reconstruct(rings, _settings())
+    assert isinstance(result, app.Ok)
+    geometry = result.value
+    arcs = [
+        item
+        for item in geometry.candidate.rings[0].primitives
+        if isinstance(item, app.Arc)
+    ]
+    assert len(arcs) == 4
+    assert geometry.stats.max_deviation_mm <= 0.1
+    np.testing.assert_allclose([arc.radius_mm for arc in arcs], radius, atol=0.01)
+
+    bulge_dxf = write_geometry_dxf(geometry)
+    [outline] = ezdxf.read(StringIO(bulge_dxf.data.decode("ascii"))).modelspace()
+    assert outline.closed
+    assert sum(bulge != 0 for _, _, bulge in outline.get_points("xyb")) == 4
+
+    entity_dxf = write_geometry_dxf(
+        replace(geometry, settings=replace(_settings(), polyline_mode="entities"))
+    )
+    assert dict(entity_dxf.entity_counts)["ARC"] == 4
+    assert entity_dxf.audit_ok
 
 
 def test_full_circle_uses_circle_primitive() -> None:

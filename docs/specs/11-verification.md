@@ -112,3 +112,4 @@ CI runs unit, synthetic, round-trip and offscreen tests, Ruff and package build/
 | D44 | Plane mapping checkpoint | [Plane test](../../tests/test_plane.py) covers saving and resuming passing evidence with matching intrinsics and rejecting a changed setup. |
 | D45 | Rounded reference plates | [Reference tests](../../tests/test_reference_verification.py) cover rounded rectangular silhouettes at multiple angles, rejection of oval outlines, and a declared dimension outside tolerance. |
 | D46 | Temporary reference tolerance | [Reference test](../../tests/test_reference_verification.py) checks strict and testing tolerances, rejection beyond ±2.00 mm, and preservation of the testing limit through conversion. |
+| D47 | Rounded corner export | [Reconstruction test](../../tests/test_reconstruction.py) checks fitted radii, sampled deviation, native ARC and nonzero bulge output for a rounded rectangle. |

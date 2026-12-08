@@ -22,7 +22,7 @@ from datumtrace.vision.detection import DetectionSettings, Provenance, Rings
 
 Point = tuple[float, float]
 Array = NDArray[np.float64]
-RECONSTRUCTION_ID = "datumtrace-cad-fit-v1"
+RECONSTRUCTION_ID = "datumtrace-cad-fit-v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +273,13 @@ def _arc_fit(points: Array, ring_ccw: bool) -> tuple[Arc, Array] | None:
     if fit is None:
         return None
     center, radius, radial_errors = fit
+    arc = _arc_from_circle(points, center, radius, ring_ccw)
+    return None if arc is None else (arc, np.abs(radial_errors))
+
+
+def _arc_from_circle(
+    points: Array, center: Point, radius: float, ring_ccw: bool
+) -> Arc | None:
     if not 0.5 <= radius <= 5000.0:
         return None
     vectors = points - np.asarray(center)
@@ -286,7 +293,7 @@ def _arc_fit(points: Array, ring_ccw: bool) -> tuple[Arc, Array] | None:
     if not np.deg2rad(10.0) <= abs(sweep) < tau - 1e-8:
         return None
     start = float(angles[0] % tau)
-    return Arc(center, radius, start, sweep), np.abs(radial_errors)
+    return Arc(center, radius, start, sweep)
 
 
 def _closed_corners(points: Array, threshold_deg: float) -> list[int]:
@@ -380,8 +387,84 @@ def _closed_dp(points: Array, tolerance: float) -> Array:
     return output
 
 
+def _anchored_arc(span: Array, ccw: bool, tolerance: float) -> Arc | None:
+    proposal = _arc_fit(span, ccw)
+    if proposal is None or float(np.max(proposal[1])) > tolerance:
+        return None
+    # Constrain the center to the endpoint chord's perpendicular bisector so
+    # the arc joins the neighboring segments at the original split points.
+    half_chord = (span[-1] - span[0]) / 2
+    half_length = float(np.linalg.norm(half_chord))
+    if half_length <= 1e-12:
+        return None
+    normal = np.array((-half_chord[1], half_chord[0])) / half_length
+    midpoint = span[0] + half_chord
+    relative = span - midpoint
+
+    def residual(offset: Array) -> Array:
+        return np.linalg.norm(relative - offset[0] * normal, axis=1) - np.hypot(
+            half_length, offset[0]
+        )
+
+    initial = float((np.asarray(proposal[0].center_mm) - midpoint) @ normal)
+    fitted = least_squares(residual, np.array([initial]), max_nfev=25)
+    if not fitted.success or float(np.max(np.abs(fitted.fun))) > tolerance:
+        return None
+    center = tuple(float(value) for value in midpoint + fitted.x[0] * normal)
+    radius = float(np.hypot(half_length, fitted.x[0]))
+    arc = _arc_from_circle(span, (center[0], center[1]), radius, ccw)
+    if arc is None:
+        return None
+    sampled = _sample_primitive(arc)
+    if (
+        float(np.max(_point_deviation(span, sampled))) > tolerance
+        or float(np.max(_point_deviation(sampled, span))) > tolerance
+    ):
+        return None
+    return arc
+
+
+def _recover_corner_arcs(
+    points: Array, simplified: Array, ccw: bool, tolerance: float
+) -> tuple[Primitive, ...] | None:
+    """Replace chains of short fallback chords between long sides with arcs."""
+    lengths = np.linalg.norm(np.roll(simplified, -1, axis=0) - simplified, axis=1)
+    perimeter = float(lengths.sum())
+    straight = lengths >= 0.06 * perimeter
+    if np.count_nonzero(straight) < 2 or float(lengths[straight].sum()) < perimeter / 2:
+        return None
+    # Begin just after a long side so the final-to-first rounded corner has
+    # the same search range as the other corners.
+    start = int(np.flatnonzero(straight)[0]) + 1
+    ordered = np.roll(simplified, -start, axis=0)
+    straight = np.roll(straight, -start)
+    vertices = np.vstack((ordered, ordered[0]))
+    source_indexes = {tuple(point): index for index, point in enumerate(points)}
+    anchors = [source_indexes[tuple(vertex)] for vertex in vertices]
+    stops = np.flatnonzero(straight)
+    primitives: list[Primitive] = []
+    cursor = 0
+    while cursor < len(ordered):
+        next_side = int(stops[np.searchsorted(stops, cursor)])
+        for end in range(min(next_side, cursor + 24), cursor + 1, -1):
+            first, last = anchors[cursor], anchors[end]
+            indexes = np.arange(first, first + (last - first) % len(points) + 1)
+            arc = _anchored_arc(points[indexes % len(points)], ccw, tolerance)
+            if arc is not None:
+                primitives.append(arc)
+                cursor = end
+                break
+        else:
+            a, b = vertices[cursor : cursor + 2]
+            primitives.append(Line(tuple(a), tuple(b)))
+            cursor += 1
+    return (
+        tuple(primitives) if any(isinstance(item, Arc) for item in primitives) else None
+    )
+
+
 def _fit_ring(
-    ring: MetricRing, settings: ReconstructionSettings
+    ring: MetricRing, settings: ReconstructionSettings, *, recover_arcs: bool = True
 ) -> tuple[CandidateRing, Array, bool]:
     points = np.asarray(ring.points_mm, dtype=np.float64)
     if not settings.fit_enabled:
@@ -472,6 +555,19 @@ def _fit_ring(
             and float(np.max(deviations)) <= fallback_tolerance
             and abs(polygon.area - Polygon(points).area) / Polygon(points).area <= 0.005
         ):
+            if recover_arcs:
+                mixed = _recover_corner_arcs(
+                    points, simplified, ring.role == "outer", fallback_tolerance
+                )
+                if mixed is not None:
+                    sampled = _ring_path(mixed)
+                    mixed_polygon = Polygon(sampled)
+                    source_area = Polygon(points).area
+                    if (
+                        mixed_polygon.is_valid
+                        and abs(mixed_polygon.area - source_area) / source_area <= 0.005
+                    ):
+                        return CandidateRing(ring.id, True, mixed), sampled, True
             polyline = Polyline(
                 tuple(tuple(p) for p in simplified), (0.0,) * len(simplified)
             )
@@ -479,6 +575,23 @@ def _fit_ring(
 
     polyline = Polyline(tuple(tuple(p) for p in points), (0.0,) * len(points))
     return CandidateRing(ring.id, True, (polyline,)), points, True
+
+
+def _rings_keep_topology(polygons: list[Polygon]) -> bool:
+    outer, *holes = polygons
+    if any(
+        not outer.contains(hole) or outer.boundary.intersects(hole.boundary)
+        for hole in holes
+    ):
+        return False
+    if any(
+        hole.intersects(other)
+        for index, hole in enumerate(holes)
+        for other in holes[index + 1 :]
+    ):
+        return False
+    assembled = Polygon(outer.exterior.coords, [hole.exterior.coords for hole in holes])
+    return bool(assembled.is_valid and not assembled.is_empty)
 
 
 def reconstruct(
@@ -508,22 +621,17 @@ def reconstruct(
 
     source_polygons = [Polygon(ring.points_mm) for ring in rings.rings]
     candidate_polygons = [Polygon(points) for points in sampled]
-    outer = candidate_polygons[0]
-    holes = candidate_polygons[1:]
-    if any(
-        not outer.contains(hole) or outer.boundary.intersects(hole.boundary)
-        for hole in holes
-    ):
-        raise ContractError(diagnostic("FIT_DEVIATION", "geometry"))
-    for index, hole in enumerate(holes):
-        if any(hole.intersects(other) for other in holes[index + 1 :]):
+    if not _rings_keep_topology(candidate_polygons):
+        for index, candidate in enumerate(candidate_rings):
+            if candidate.fallback and any(
+                isinstance(item, Arc) for item in candidate.primitives
+            ):
+                candidate_rings[index], sampled[index], _ = _fit_ring(
+                    rings.rings[index], settings, recover_arcs=False
+                )
+                candidate_polygons[index] = Polygon(sampled[index])
+        if not _rings_keep_topology(candidate_polygons):
             raise ContractError(diagnostic("FIT_DEVIATION", "geometry"))
-    candidate_geometry = Polygon(
-        outer.exterior.coords,
-        [hole.exterior.coords for hole in holes],
-    )
-    if not candidate_geometry.is_valid or candidate_geometry.is_empty:
-        raise ContractError(diagnostic("FIT_DEVIATION", "geometry"))
     for source, candidate, candidate_ring in zip(
         source_polygons, candidate_polygons, candidate_rings, strict=True
     ):

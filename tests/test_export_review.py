@@ -211,7 +211,7 @@ def test_fitted_entity_export_is_review_bound_and_reopened(
     assert isinstance(preview, app.Ok)
     preview_values = preview.value.as_dict()
     assert (
-        preview_values["review_subject"]["reconstruction_id"] == "datumtrace-cad-fit-v1"
+        preview_values["review_subject"]["reconstruction_id"] == "datumtrace-cad-fit-v2"
     )
     assert preview_values["geometry"]["entity_counts"]["LINE"] == 4
 
