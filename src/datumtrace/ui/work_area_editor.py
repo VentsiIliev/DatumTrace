@@ -406,7 +406,7 @@ class WorkAreaEditor(QDialog):
         *,
         binding: tuple[Digest, str] | None = None,
         image_is_undistorted: bool = False,
-        require_setup_confirmation: bool = False,
+        bind_on_apply: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -418,7 +418,7 @@ class WorkAreaEditor(QDialog):
         self.resize(960, 680)
         self._result: WorkArea | None = None
         self._binding = binding
-        self._require_setup_confirmation = require_setup_confirmation
+        self._bind_on_apply = bind_on_apply
         self.canvas = WorkAreaCanvas(image, area, parent=self)
         self.mode = QComboBox(self)
         self.mode.addItem("Rectangle", "rectangle")
@@ -445,7 +445,7 @@ class WorkAreaEditor(QDialog):
             "I confirm this image uses the current camera setup and the selection is correct in this undistorted view.",
             self,
         )
-        self.confirm_setup.setVisible(binding is not None)
+        self.confirm_setup.setVisible(binding is not None and not bind_on_apply)
         if (
             binding is not None
             and area is not None
@@ -453,7 +453,9 @@ class WorkAreaEditor(QDialog):
         ):
             self.confirm_setup.setChecked(True)
         self.confirm_setup.toggled.connect(self._validate)
-        self.apply_button = QPushButton("Apply", self)
+        self.apply_button = QPushButton(
+            "Apply to calibration" if bind_on_apply else "Apply", self
+        )
         cancel = QPushButton("Cancel", self)
         reset = QPushButton("Reset full frame", self)
         new_selection = QPushButton("New selection", self)
@@ -481,7 +483,14 @@ class WorkAreaEditor(QDialog):
         controls.addStretch(1)
         layout.addLayout(controls)
         layout.addWidget(self.canvas, 1)
-        if binding is not None:
+        if bind_on_apply:
+            layout.addWidget(
+                QLabel(
+                    "Review the selection on this undistorted image. Apply to calibration confirms it for this setup.",
+                    self,
+                )
+            )
+        elif binding is not None:
             layout.addWidget(self.confirm_setup)
         layout.addWidget(
             QLabel("Drag with right mouse button to pan; use wheel to zoom.", self)
@@ -506,7 +515,7 @@ class WorkAreaEditor(QDialog):
                 boundary_margin_px=self.margin.value(),
                 binding=(
                     self._binding
-                    if self._binding is not None and self.confirm_setup.isChecked()
+                    if self._bind_on_apply or self.confirm_setup.isChecked()
                     else None
                 ),
             )
@@ -519,15 +528,7 @@ class WorkAreaEditor(QDialog):
                     else "unbound until setup is confirmed."
                 )
             )
-            needs_confirmation = (
-                self._require_setup_confirmation
-                and self._result.imaging_signature is None
-            )
-            if needs_confirmation:
-                self.validity.setText(
-                    "Confirm the camera setup above to apply this Work Area."
-                )
-            self.apply_button.setEnabled(not needs_confirmation)
+            self.apply_button.setEnabled(True)
         except (ValueError, RuntimeError) as error:
             self._result = None
             self.validity.setText(f"Invalid draft · {error}")

@@ -50,9 +50,10 @@ def test_workspace_and_calibration_wizard_start_blocked_until_verified(
             "Board views",
             "Intrinsics review",
             "Plane mapping",
+            "Work Area",
             "Reference verification",
         )
-        assert wizard._pages.count() == 5
+        assert wizard._pages.count() == 6
         assert not wizard._save.isEnabled()
         cancel_event = Event()
         wizard._active_cancel = cancel_event
@@ -458,7 +459,13 @@ def test_calibration_wizard_uses_board_fields_and_saves_live_views(
         until(lambda: bool(wizard._plane_image.text()))
         assert Path(wizard._plane_image.text()).parent.name == "plane"
 
-        wizard._stage = 4
+        wizard._stage = wizard._WORK_AREA_STAGE
+        wizard._show_stage()
+        wizard._capture_work_area.click()
+        until(lambda: bool(wizard._work_area_image.text()))
+        assert Path(wizard._work_area_image.text()).parent.name == "work-area"
+
+        wizard._stage = wizard._REFERENCE_STAGE
         wizard._show_stage()
         wizard._capture_reference.click()
         until(lambda: bool(wizard._reference_image.text()))

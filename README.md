@@ -73,15 +73,15 @@ the missing parts of the image on the Board Views page. **View fit log…** on
 Board views and Intrinsics review opens the latest attempt, including diagnostics,
 available RMS values and the selected inputs. Logs are saved as JSON in the
 session's `calibration-captures/<session>/fit-logs/` directory.
-At **Reference verification**, select **Set Work Area…** and draw around the
-usable backlight, leaving clearance around the reference. Confirm the setup
-in the editor and apply. The verified calibration saves the selection for
-later conversion and session checks.
+In the **Work Area** step, capture the clear backlight and select **Set Work
+Area…**. Draw inside the dark frame and choose **Apply to calibration**.
+Continue to **Reference verification** and place the measured rectangle
+inside the selection. Saving calibration also saves the Work Area.
 The wizard saves the last successful intrinsics in the workspace.
 Choose **Reuse saved intrinsics** on **Board views** to continue with the same
 camera and settings. The wizard also saves a passing plane fit. Choose
 **Reuse saved plane mapping** if the mount and work surface have stayed
-fixed. Continue to reference verification. See the
+fixed. Continue through Work Area and reference verification. See the
 [temporary workflow testing limit](docs/specs/05-calibration.md#intrinsics).
 For workflow testing, use **Setup → Advanced calibration limits…** or
 **Advanced limits…** in the wizard. Changes apply to the next fit and are saved
