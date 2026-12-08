@@ -35,7 +35,7 @@ from datumtrace.project.wire import (
 from datumtrace.vision.pixels import Mask, masked_gaussian, otsu_level, undistort
 from datumtrace.vision.roi import (
     WorkAreaRaster,
-    boundary_contact,
+    _boundary_contact,
     rasterize_work_area,
 )
 
@@ -307,7 +307,7 @@ def analyze_frame(
         xy = np.asarray(path[:, ::-1], dtype=np.float64)
         xy[:, 0] += x0
         xy[:, 1] += y0
-        if boundary_contact(work_area, xy, support):
+        if _boundary_contact(work_area, xy, support, raster.bbox_px):
             raise ContractError(diagnostic("ROI_BOUNDARY_CONTACT", "vision"))
         if not np.array_equal(xy[0], xy[-1]):
             raise ContractError(diagnostic("OPEN_RING", "vision"))

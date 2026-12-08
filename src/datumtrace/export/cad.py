@@ -18,7 +18,14 @@ from shapely.ops import polygonize, unary_union  # type: ignore[import-untyped]
 
 from datumtrace.diagnostics import ContractError, diagnostic
 from datumtrace.export.dxf import BaselineDxf, _reopen, _serialize_drawing
-from datumtrace.geometry.reconstruction import Arc, Circle, Geometry, Line, Polyline
+from datumtrace.geometry.reconstruction import (
+    Arc,
+    Circle,
+    Geometry,
+    Line,
+    Polyline,
+    sample_polyline,
+)
 from datumtrace.project.wire import Digest
 
 _TOLERANCE = 0.001
@@ -49,27 +56,9 @@ def _primitive_points(primitive: Line | Arc | Circle | Polyline) -> np.ndarray:
         return np.asarray(primitive.center_mm) + primitive.radius_mm * np.column_stack(
             (np.cos(angles), np.sin(angles))
         )
-    vertices = np.asarray(primitive.vertices_mm)
-    paths = []
-    for index, point in enumerate(vertices):
-        end = vertices[(index + 1) % len(vertices)]
-        bulge = primitive.bulges[index]
-        chord = end - point
-        if abs(bulge) <= 1e-14:
-            count = max(1, ceil(float(np.linalg.norm(chord)) / 0.02))
-            paths.append(np.linspace(point, end, count + 1)[:-1])
-            continue
-        chord_length = float(np.linalg.norm(chord))
-        radius = chord_length * (1 + bulge * bulge) / (4 * abs(bulge))
-        normal = np.array((-chord[1], chord[0])) / chord_length
-        center = (point + end) / 2 + normal * chord_length * (1 - bulge * bulge) / (
-            4 * bulge
-        )
-        start = float(np.arctan2(point[1] - center[1], point[0] - center[0]))
-        paths.append(
-            _arc_points(tuple(center), radius, start, float(4 * np.arctan(bulge)))[:-1]
-        )
-    return np.concatenate(paths)
+    return sample_polyline(
+        np.asarray(primitive.vertices_mm), np.asarray(primitive.bulges)
+    )
 
 
 def _primitive_endpoints(
@@ -208,31 +197,8 @@ def dxf_preview_primitives(dxf: BaselineDxf) -> tuple[Line | Arc | Circle, ...]:
 
 def _sample_entity(entity) -> np.ndarray:
     if isinstance(entity, LWPolyline):
-        vertices = entity.get_points("xyb")
-        paths = []
-        for index, vertex in enumerate(vertices):
-            start = np.asarray(vertex[:2], dtype=np.float64)
-            end = np.asarray(
-                vertices[(index + 1) % len(vertices)][:2], dtype=np.float64
-            )
-            bulge = float(vertex[2])
-            if abs(bulge) <= 1e-14:
-                count = max(1, ceil(float(np.linalg.norm(end - start)) / 0.02))
-                paths.append(np.linspace(start, end, count + 1)[:-1])
-                continue
-            chord = end - start
-            chord_length = float(np.linalg.norm(chord))
-            radius = chord_length * (1 + bulge * bulge) / (4 * abs(bulge))
-            midpoint = (start + end) / 2
-            normal = np.array((-chord[1], chord[0])) / chord_length
-            center = midpoint + normal * chord_length * (1 - bulge * bulge) / (
-                4 * bulge
-            )
-            start_angle = float(np.arctan2(start[1] - center[1], start[0] - center[0]))
-            sweep = 4 * np.arctan(bulge)
-            points = _arc_points(tuple(center), radius, start_angle, float(sweep))
-            paths.append(points[:-1])
-        points = np.concatenate(paths)
+        vertices = np.asarray(entity.get_points("xyb"), dtype=np.float64)
+        points = sample_polyline(vertices[:, :2], vertices[:, 2])
         if entity.closed:
             points = np.vstack((points, points[0]))
         return points
@@ -268,12 +234,10 @@ def _validate_reopened(data: bytes, geometry: Geometry) -> tuple[tuple[str, int]
         raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
     outer_entities = [entity for entity in entities if entity.dxf.layer == "OUTER"]
     hole_entities = [entity for entity in entities if entity.dxf.layer == "HOLES"]
-    if not outer_entities or len(_ring_polygons(outer_entities)) != 1:
-        raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
-    if len(_ring_polygons(hole_entities)) != geometry.stats.hole_count:
-        raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
     outer_polygons = _ring_polygons(outer_entities)
     hole_polygons = _ring_polygons(hole_entities)
+    if len(outer_polygons) != 1 or len(hole_polygons) != geometry.stats.hole_count:
+        raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
     outer = outer_polygons[0]
     if any(
         not outer.contains(hole) or outer.boundary.intersects(hole.boundary)

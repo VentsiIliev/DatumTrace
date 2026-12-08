@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from math import atan2, ceil, cos, pi, sin, sqrt, tau
+from math import ceil, cos, pi, sin, sqrt, tau
 from typing import TypeAlias
 
 import numpy as np
@@ -202,10 +202,6 @@ def rings_from_document(document: WireDocument) -> Rings:
     return Rings(provenance, metric_rings)
 
 
-def _angle(a: Array, b: Array) -> float:
-    return atan2(float(a[0] * b[1] - a[1] * b[0]), float(np.dot(a, b)))
-
-
 def _circle_fit(points: Array) -> tuple[Point, float, Array] | None:
     center = np.mean(points, axis=0)
     centered = points - center
@@ -298,17 +294,47 @@ def _arc_from_circle(
 
 
 def _closed_corners(points: Array, threshold_deg: float) -> list[int]:
-    corners = []
-    for index in range(len(points)):
-        incoming = points[index] - points[index - 1]
-        outgoing = points[(index + 1) % len(points)] - points[index]
-        length = float(np.linalg.norm(incoming) * np.linalg.norm(outgoing))
-        if length <= 1e-12:
-            continue
-        turn = abs(np.rad2deg(_angle(incoming, outgoing)))
-        if turn >= threshold_deg:
-            corners.append(index)
-    return corners
+    outgoing = np.roll(points, -1, axis=0) - points
+    incoming = np.roll(outgoing, 1, axis=0)
+    lengths = np.linalg.norm(outgoing, axis=1)
+    cross = incoming[:, 0] * outgoing[:, 1] - incoming[:, 1] * outgoing[:, 0]
+    dot = (incoming * outgoing).sum(axis=1)
+    turn = np.abs(np.rad2deg(np.arctan2(cross, dot)))
+    return np.flatnonzero(
+        (lengths * np.roll(lengths, 1) > 1e-12) & (turn >= threshold_deg)
+    ).tolist()
+
+
+def sample_polyline(vertices: Array, bulges: Array, step: float = 0.02) -> Array:
+    """Sample each span up to its end, which belongs to the next span."""
+    ends = np.roll(vertices, -1, axis=0)
+    chords = ends - vertices
+    chord_lengths = np.linalg.norm(chords, axis=1)
+    curved = np.abs(bulges) > 1e-14
+    b = bulges[curved]
+    radii = chord_lengths[curved] * (1 + b**2) / (4 * abs(b))
+    sweeps = 4 * np.arctan(b)
+    lengths = chord_lengths.copy()
+    lengths[curved] = np.abs(sweeps) * radii
+    counts = np.maximum(1, np.ceil(lengths / step).astype(np.intp))
+    spans = np.repeat(np.arange(len(vertices)), counts)
+    offsets = np.arange(spans.size) - np.repeat(np.cumsum(counts) - counts, counts)
+    fractions = offsets / counts[spans]
+    samples = vertices[spans] + chords[spans] * fractions[:, None]
+
+    arc_chords = chords[curved]
+    centers = (vertices[curved] + ends[curved]) / 2 + np.column_stack(
+        (-arc_chords[:, 1], arc_chords[:, 0])
+    ) * ((1 - b**2) / (4 * b))[:, None]
+    vectors = vertices[curved] - centers
+    start = np.arctan2(vectors[:, 1], vectors[:, 0])
+    arc_samples = curved[spans]
+    arc_ids = (np.cumsum(curved) - 1)[spans[arc_samples]]
+    angles = start[arc_ids] + sweeps[arc_ids] * fractions[arc_samples]
+    samples[arc_samples] = centers[arc_ids] + radii[arc_ids, None] * np.column_stack(
+        (np.cos(angles), np.sin(angles))
+    )
+    return samples
 
 
 def _sample_primitive(primitive: Primitive, step: float = 0.02) -> Array:
@@ -332,13 +358,9 @@ def _sample_primitive(primitive: Primitive, step: float = 0.02) -> Array:
         return center + primitive.radius_mm * np.column_stack(
             (np.cos(angles), np.sin(angles))
         )
-    vertices = np.asarray(primitive.vertices_mm)
-    paths = []
-    for index, a in enumerate(vertices):
-        b = vertices[(index + 1) % len(vertices)]
-        n = max(1, ceil(float(np.linalg.norm(b - a)) / step))
-        paths.append(np.linspace(a, b, n + 1)[:-1])
-    return np.concatenate(paths)
+    return sample_polyline(
+        np.asarray(primitive.vertices_mm), np.asarray(primitive.bulges), step
+    )
 
 
 def _ring_path(primitives: tuple[Primitive, ...]) -> Array:
@@ -375,7 +397,7 @@ def _dp_chain(points: Array, tolerance: float) -> Array:
 
 
 def _closed_dp(points: Array, tolerance: float) -> Array:
-    anchor = min(range(len(points)), key=lambda i: (points[i, 0], points[i, 1]))
+    anchor = int(np.lexsort((points[:, 1], points[:, 0]))[0])
     ordered = np.roll(points, -anchor, axis=0)
     distances = np.sum((ordered - ordered[0]) ** 2, axis=1)
     farthest = int(np.flatnonzero(distances == np.max(distances))[0])
@@ -493,35 +515,28 @@ def _fit_ring(
         direction = 1.0 if ring.role == "outer" else -1.0
         deltas = np.diff(np.r_[angles, angles[0] + direction * tau])
         coverage = float(np.sum(deltas))
-        circle_samples = _sample_primitive(Circle(center, radius))
-        source_line = np.vstack((points, points[0]))
-        circle_deviation = _point_deviation(circle_samples[:-1], source_line)
         if (
             0.5 <= radius <= 5000
             and np.all(direction * deltas > 0)
             and np.all(np.abs(deltas) < pi - 1e-10)
             and abs(abs(coverage) - tau) < 1e-9
             and float(np.max(np.abs(errors))) <= settings.tolerance_mm
-            and float(np.max(circle_deviation)) <= settings.tolerance_mm + 0.02
         ):
             primitive = Circle(center, radius)
-            return (
-                CandidateRing(ring.id, False, (primitive,)),
-                _sample_primitive(primitive),
-                False,
-            )
+            samples = _sample_primitive(primitive)
+            deviation = _point_deviation(samples[:-1], np.vstack((points, points[0])))
+            if float(deviation.max()) <= settings.tolerance_mm + 0.02:
+                return CandidateRing(ring.id, False, (primitive,)), samples, False
 
     corners = _closed_corners(points, settings.corner_angle_deg)
     if len(corners) >= 3:
         primitives: list[Primitive] = []
         for start, end in zip(corners, corners[1:] + corners[:1], strict=True):
-            indexes = [start]
-            cursor = (start + 1) % len(points)
-            while cursor != end:
-                indexes.append(cursor)
-                cursor = (cursor + 1) % len(points)
-            indexes.append(end)
-            span = points[indexes]
+            span = (
+                points[start : end + 1]
+                if end > start
+                else np.concatenate((points[start:], points[: end + 1]))
+            )
             line = _line_fit(span)
             if line is not None and float(np.max(line[1])) <= settings.tolerance_mm:
                 primitives.append(Line(tuple(span[0]), tuple(span[-1])))

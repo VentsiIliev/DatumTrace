@@ -107,7 +107,9 @@ def test_boundary_contact_detects_invalid_remap_support() -> None:
     area = _area(margin=1)
     valid = np.ones((16, 20), dtype=np.bool_)
     valid[7, 9] = False
-    assert app.boundary_contact(area, np.array([[8.4, 7.0]]), valid)
+    safe = np.array([[5.0, 7.0], [8.4, 7.0]])
+    assert not app.boundary_contact(area, safe[:1], valid)
+    assert app.boundary_contact(area, safe, valid)
 
 
 def test_resolver_requires_compatible_bound_selection(tmp_path) -> None:

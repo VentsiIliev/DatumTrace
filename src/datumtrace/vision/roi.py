@@ -93,8 +93,18 @@ def rasterize_work_area(
     if x0 >= x1 or y0 >= y1:
         raise ContractError(diagnostic("ROI_EMPTY", "vision"))
     yy, xx = np.mgrid[y0:y1, x0:x1]
-    centers = np.stack((xx.astype(np.float64), yy.astype(np.float64)), axis=-1)
-    selected = _inside(centers, vertices)
+    if area.selection_mode == "rectangle":
+        # The crop already includes exactly the centers inside a rectangle.
+        selected = np.ones(xx.shape, dtype=np.bool_)
+        low_x, low_y = vertices[0]
+        high_x, high_y = vertices[2]
+        edge_distance = np.minimum.reduce(
+            (xx - low_x, high_x - xx, yy - low_y, high_y - yy)
+        )
+    else:
+        centers = np.stack((xx.astype(np.float64), yy.astype(np.float64)), axis=-1)
+        selected = _inside(centers, vertices)
+        edge_distance = _edge_distance(centers, vertices)
     if not selected.any():
         raise ContractError(diagnostic("ROI_EMPTY", "vision"))
     valid_crop = valid[y0:y1, x0:x1].copy()
@@ -106,7 +116,6 @@ def rasterize_work_area(
                 "No valid-remap pixel centers remain in the Work Area.",
             )
         )
-    edge_distance = _edge_distance(centers, vertices)
     image_edge_distance = np.minimum.reduce(
         (xx + 0.5, width - 0.5 - xx, yy + 0.5, height - 0.5 - yy)
     )
@@ -143,6 +152,16 @@ def boundary_contact(
     valid_remap_mask: NDArray[np.bool_],
 ) -> bool:
     """Return whether any foreground pixel/contour sample enters its safety band."""
+    raster = rasterize_work_area(area, valid_remap_mask)
+    return _boundary_contact(area, points_px, valid_remap_mask, raster.bbox_px)
+
+
+def _boundary_contact(
+    area: WorkArea,
+    points_px: NDArray[np.float64],
+    valid_remap_mask: NDArray[np.bool_],
+    bbox_px: tuple[int, int, int, int],
+) -> bool:
     points = np.asarray(points_px, dtype=np.float64)
     if points.ndim != 2 or points.shape[1] != 2 or not np.isfinite(points).all():
         raise ContractError(
@@ -152,39 +171,27 @@ def boundary_contact(
                 "Boundary samples must be finite x/y pairs.",
             )
         )
-    raster = rasterize_work_area(area, valid_remap_mask)
-    x0, y0, x1, y1 = raster.bbox_px
+    x0, y0, x1, y1 = bbox_px
     width, height = area.image_size
     margin = area.boundary_margin_px
+    if not len(points):
+        return False
+    if (
+        np.any(points < (x0, y0))
+        or np.any(points >= (x1, y1))
+        or not _inside(points, area.vertices_px).all()
+        or np.any(_edge_distance(points, area.vertices_px) <= margin)
+        or np.any(points + 0.5 <= margin)
+        or np.any((width - 0.5, height - 0.5) - points <= margin)
+    ):
+        return True
     invalid_y, invalid_x = np.nonzero(~valid_remap_mask)
-    invalid_centers = (
-        cKDTree(np.column_stack((invalid_x, invalid_y)).astype(np.float64))
-        if invalid_x.size
-        else None
+    return bool(
+        invalid_x.size
+        and np.any(
+            cKDTree(np.column_stack((invalid_x, invalid_y))).query(points)[0] <= margin
+        )
     )
-    for x, y in points:
-        if x < x0 or x >= x1 or y < y0 or y >= y1:
-            return True
-        if not bool(
-            _inside(np.array([[[x, y]]], dtype=np.float64), area.vertices_px)[0, 0]
-        ):
-            return True
-        if (
-            float(
-                _edge_distance(
-                    np.array([[[x, y]]], dtype=np.float64), area.vertices_px
-                )[0, 0]
-            )
-            <= margin
-        ):
-            return True
-        if min(x + 0.5, width - 0.5 - x, y + 0.5, height - 0.5 - y) <= margin:
-            return True
-        if not (0 <= x < width and 0 <= y < height):
-            return True
-        if invalid_centers is not None and invalid_centers.query((x, y))[0] <= margin:
-            return True
-    return False
 
 
 def resolve_work_area(
