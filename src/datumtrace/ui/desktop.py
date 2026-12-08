@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (  # type: ignore[import-not-found]
 from datumtrace import app
 from datumtrace.project.generation import ProjectStore
 from datumtrace.project.wire import Slot, encode_document, read_document
+from datumtrace.ui.cad_preview import CadPreview
 from datumtrace.ui.calibration_inputs import (
     BoardFields,
     ReferenceFields,
@@ -1297,6 +1299,7 @@ class MainWindow(QMainWindow):
             "Advanced calibration limits…", self._edit_calibration_limits
         )
         self._setup_menu.addAction("Work Area…", self._edit_work_area)
+        self._setup_menu.addAction("CAD fit tolerance…", self._edit_fit_tolerance)
         self._setup_menu.addAction("Verify camera session…", self._verify_session)
         self._setup_menu.addAction("Import setup image…", self._import_image)
         self._toolbar_buttons: list[QPushButton] = []
@@ -1347,8 +1350,18 @@ class MainWindow(QMainWindow):
         image_layout.addWidget(self._image_stack, 1)
         self._cad_panel = QWidget(self._splitter)
         cad_layout = QVBoxLayout(self._cad_panel)
-        cad_layout.addWidget(QLabel("<b>DXF preview</b> · mm", self._cad_panel))
-        self._cad_view = ImagePreview("", self._cad_panel)
+        cad_heading = QHBoxLayout()
+        cad_heading.addWidget(QLabel("<b>DXF preview</b> · mm", self._cad_panel))
+        cad_heading.addStretch()
+        self._cad_view = CadPreview(self._cad_panel)
+        self._cad_vertices = QCheckBox("Vertices", self._cad_panel)
+        self._cad_vertices.setChecked(True)
+        self._cad_vertices.toggled.connect(self._cad_view.set_vertices_visible)
+        cad_heading.addWidget(self._cad_vertices)
+        fit = QPushButton("Fit", self._cad_panel)
+        fit.clicked.connect(self._cad_view.fit_geometry)
+        cad_heading.addWidget(fit)
+        cad_layout.addLayout(cad_heading)
         cad_layout.addWidget(self._cad_view, 1)
         self._splitter.setChildrenCollapsible(False)
         image_panel.setMinimumWidth(260)
@@ -1367,6 +1380,7 @@ class MainWindow(QMainWindow):
 
     def _apply_theme(self, dark: bool) -> None:
         self._preferences.setValue("dark_theme", dark)
+        self._cad_view.set_dark(dark)
         if dark:
             self.setStyleSheet(
                 "QMainWindow, QDialog, QWidget { background: #121c23; color: #f0f7f8; }"
@@ -1374,7 +1388,6 @@ class MainWindow(QMainWindow):
                 "QLabel#sourceView { background: #263943; color: #f0f7f8; }"
             )
             self._source_view.setStyleSheet("background: #263943; color: #f0f7f8")
-            self._cad_view.setStyleSheet("background: #1a2931; color: #b7cbd2")
             self._status.setStyleSheet("padding: 8px; background: #21343d")
         else:
             self.setStyleSheet(
@@ -1382,7 +1395,6 @@ class MainWindow(QMainWindow):
                 "QPushButton, QLineEdit { background: #ffffff; color: #172933; border: 1px solid #c5d0d5; padding: 6px; }"
             )
             self._source_view.setStyleSheet("background: #e2e9ec; color: #233740")
-            self._cad_view.setStyleSheet("background: #f1f4f5; color: #465d68")
             self._status.setStyleSheet("padding: 8px; background: #edf1f3")
 
     def _open_project(self, path: Path) -> None:
@@ -1426,7 +1438,7 @@ class MainWindow(QMainWindow):
             if not self._cad_panel.isHidden():
                 self._splitter_sizes = self._splitter.sizes()
                 self._cad_panel.hide()
-                self._cad_view.show_placeholder("")
+                self._cad_view.clear_geometry()
         self._refresh_actions()
 
     def _refresh_actions(self) -> None:
@@ -1710,25 +1722,6 @@ class MainWindow(QMainWindow):
         session_id = camera.session_id
         confirmed = self._confirmed_session == session_id
 
-        def finished(
-            conversion: app.WorkspaceConversion, details: tuple[app.Diagnostic, ...]
-        ) -> None:
-            self._worker.advance_revision(conversion.snapshot.revision)
-            self._conversion = conversion
-            self._refresh_project()
-            was_hidden = self._cad_panel.isHidden()
-            self._cad_panel.show()
-            if was_hidden:
-                self._splitter.setSizes(self._splitter_sizes)
-            self._cad_view.show_image(
-                QPixmap.fromImage(QImage.fromData(conversion.review.overlay_png))
-            )
-            self._status.setText(
-                "DXF preview ready. Choose Export to review and save."
-                if not details
-                else " · ".join(item.message for item in details)
-            )
-
         self._start_operation(
             lambda: app.convert_workspace_capture(
                 store,
@@ -1736,6 +1729,69 @@ class MainWindow(QMainWindow):
                 session_id=session_id,
                 fixed_controls_confirmed=confirmed,
             ),
+            self._show_conversion,
+        )
+
+    def _show_conversion(
+        self, conversion: app.WorkspaceConversion, details: tuple[app.Diagnostic, ...]
+    ) -> None:
+        self._worker.advance_revision(conversion.snapshot.revision)
+        self._conversion = conversion
+        self._refresh_project()
+        was_hidden = self._cad_panel.isHidden()
+        self._cad_panel.show()
+        if was_hidden:
+            self._splitter.setSizes(self._splitter_sizes)
+        self._cad_view.show_geometry(conversion.preview_geometry)
+        self._status.setText(
+            "DXF preview ready. Choose Export to review and save."
+            if not details
+            else " · ".join(item.message for item in details)
+        )
+
+    def _edit_fit_tolerance(self) -> None:
+        store = self._store
+        if store is None:
+            return
+        snapshot = store.snapshot()
+        settings_path = snapshot.asset_path("settings_path")
+        current = app.resolve_cli_settings().tolerance_mm
+        if settings_path is not None:
+            loaded = app.load_contract(app.Slot.SETTINGS, settings_path)
+            if isinstance(loaded, app.Failure):
+                self._status.setText(loaded.diagnostics[0].message)
+                return
+            current = float(loaded.value.as_dict()["tolerance_mm"])
+        tolerance, accepted = QInputDialog.getDouble(
+            self,
+            "CAD fit tolerance",
+            "Allowed deviation from the measured outline (mm)",
+            current,
+            min(0.001, current),
+            max(100.0, current),
+            3,
+        )
+        if not accepted or tolerance == current:
+            return
+
+        def finished(
+            result: tuple[app.ProjectSnapshot, app.WorkspaceConversion | None],
+            details: tuple[app.Diagnostic, ...],
+        ) -> None:
+            updated, conversion = result
+            if conversion is not None:
+                self._show_conversion(conversion, details)
+            else:
+                self._worker.advance_revision(updated.revision)
+                self._refresh_project()
+            if not details:
+                self._status.setText(
+                    f"CAD fit tolerance set to {tolerance:.3f} mm."
+                    + (" DXF preview updated." if conversion is not None else "")
+                )
+
+        self._start_operation(
+            lambda: app.update_workspace_fit_tolerance(store, snapshot, tolerance),
             finished,
         )
 

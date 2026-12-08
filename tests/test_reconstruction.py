@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from io import StringIO
 
 import ezdxf
@@ -10,7 +11,7 @@ import numpy as np
 from test_detection import _verified_inputs
 
 from datumtrace import app
-from datumtrace.export.cad import write_geometry_dxf
+from datumtrace.export.cad import dxf_preview_primitives, write_geometry_dxf
 
 
 def _synthetic_rings(points: tuple[tuple[float, float], ...]) -> app.Rings:
@@ -90,12 +91,50 @@ def test_tangent_rounded_rectangle_exports_four_true_arcs() -> None:
     [outline] = ezdxf.read(StringIO(bulge_dxf.data.decode("ascii"))).modelspace()
     assert outline.closed
     assert sum(bulge != 0 for _, _, bulge in outline.get_points("xyb")) == 4
+    preview = dxf_preview_primitives(bulge_dxf)
+    assert sum(isinstance(item, app.Arc) for item in preview) == 4
+    assert all(isinstance(item, app.Line | app.Arc) for item in preview)
 
     entity_dxf = write_geometry_dxf(
         replace(geometry, settings=replace(_settings(), polyline_mode="entities"))
     )
     assert dict(entity_dxf.entity_counts)["ARC"] == 4
     assert entity_dxf.audit_ok
+
+
+def test_tolerance_change_refits_without_replacing_measured_rings(tmp_path) -> None:
+    rings = _synthetic_rings(((0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)))
+    area = rings.inputs.work_area
+    assert area is not None
+    store = app.ProjectStore.create(tmp_path, created_at=datetime.now(UTC))
+    values = {"schema": 1, **asdict(app.resolve_cli_settings())}
+    values["work_area_path"] = "generations/00000001/work_area.bin"
+    settings = app.encode_contract(app.Slot.SETTINGS, values)
+    assert isinstance(settings, app.Ok)
+    original = store.commit(
+        expected_revision=0,
+        assets={
+            "rings_path": rings.to_document().data,
+            "settings_path": settings.value.data,
+            "work_area_path": area.to_document().data,
+            "source_path": b"original capture",
+        },
+    )
+    assert isinstance(original, app.Ok)
+    updated = app.update_workspace_fit_tolerance(store, original.value, 0.20)
+    assert isinstance(updated, app.Ok)
+    snapshot, conversion = updated.value
+    assert snapshot.revision == 2 and conversion is not None
+    assert snapshot.asset_path("rings_path") == original.value.asset_path("rings_path")
+    assert snapshot.asset_path("source_path") == original.value.asset_path(
+        "source_path"
+    )
+    assert len(conversion.preview_geometry) == 4
+    assert conversion.review.subject.as_dict()["settings"]["tolerance_mm"] == 0.20
+    exported = app.publish_workspace_conversion(
+        store, conversion, tmp_path / "refit.dxf", overwrite=False
+    )
+    assert isinstance(exported, app.Ok)
 
 
 def test_full_circle_uses_circle_primitive() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from math import ceil, cos, sin, tau
+from math import ceil, cos, radians, sin, tau
 from typing import cast
 
 import ezdxf
@@ -174,22 +174,39 @@ def _emit_entities(modelspace, primitives, layer: str) -> int:
     return count
 
 
-def _sample_entity(entity) -> np.ndarray:
+def _entity_primitive(entity) -> Line | Arc | Circle:
     if isinstance(entity, DxfLine):
-        return np.asarray(
-            (tuple(entity.dxf.start)[:2], tuple(entity.dxf.end)[:2]), dtype=np.float64
+        return Line(
+            (entity.dxf.start.x, entity.dxf.start.y),
+            (entity.dxf.end.x, entity.dxf.end.y),
         )
     if isinstance(entity, DxfArc):
-        start = np.deg2rad(float(entity.dxf.start_angle))
-        end = np.deg2rad(float(entity.dxf.end_angle))
-        sweep = (end - start) % tau
-        return _arc_points(
-            tuple(entity.dxf.center)[:2], float(entity.dxf.radius), start, sweep
+        start = radians(entity.dxf.start_angle)
+        end = radians(entity.dxf.end_angle)
+        return Arc(
+            (entity.dxf.center.x, entity.dxf.center.y),
+            entity.dxf.radius,
+            start,
+            (end - start) % tau,
         )
     if isinstance(entity, DxfCircle):
-        return _primitive_points(
-            Circle(tuple(entity.dxf.center)[:2], float(entity.dxf.radius))
+        return Circle((entity.dxf.center.x, entity.dxf.center.y), entity.dxf.radius)
+    raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
+
+
+def dxf_preview_primitives(dxf: BaselineDxf) -> tuple[Line | Arc | Circle, ...]:
+    """Read the exact lines, circular arcs and circles from the serialized DXF."""
+    drawing = _reopen(dxf.data)
+    return tuple(
+        _entity_primitive(segment)
+        for entity in drawing.modelspace()
+        for segment in (
+            entity.virtual_entities() if isinstance(entity, LWPolyline) else (entity,)
         )
+    )
+
+
+def _sample_entity(entity) -> np.ndarray:
     if isinstance(entity, LWPolyline):
         vertices = entity.get_points("xyb")
         paths = []
@@ -219,7 +236,7 @@ def _sample_entity(entity) -> np.ndarray:
         if entity.closed:
             points = np.vstack((points, points[0]))
         return points
-    raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
+    return _primitive_points(_entity_primitive(entity))
 
 
 def _ring_polygons(entities) -> list[Polygon]:

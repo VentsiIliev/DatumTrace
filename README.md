@@ -101,7 +101,9 @@ With setup verified, the operator workflow is:
 1. **Capture** saves the full-resolution image and shows it in the camera pane.
    Click **Back to live view** to return to the feed.
 2. **Convert** runs detection and CAD reconstruction and opens the DXF preview
-   beside the camera pane.
+   beside the camera pane. Scroll to zoom, drag to pan, and toggle **Vertices**
+   to show or hide snap points. **Setup → CAD fit tolerance…** refits the same
+   measured rings when you change the tolerance.
 3. **Export…** saves the displayed candidate after you inspect it and choose a destination.
 
 DatumTrace manages the local workspace under

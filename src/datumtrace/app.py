@@ -53,7 +53,7 @@ from datumtrace.diagnostics import (
     exit_code,
     order_diagnostics,
 )
-from datumtrace.export.cad import validate_geometry_dxf
+from datumtrace.export.cad import dxf_preview_primitives, validate_geometry_dxf
 from datumtrace.export.cad import write_geometry_dxf as _write_geometry_dxf
 from datumtrace.export.dxf import (
     BaselineDxf,
@@ -261,6 +261,7 @@ __all__ = [
     "save_workspace_calibration",
     "strict_json",
     "undistorted_preview",
+    "update_workspace_fit_tolerance",
     "verify_reference",
     "verify_workspace_session",
     "write_baseline_dxf",
@@ -1121,6 +1122,57 @@ def verify_workspace_session(
 class WorkspaceConversion:
     snapshot: ProjectSnapshot
     review: BaselineReview
+    preview_geometry: tuple[Line | Arc | Circle, ...] = ()
+
+
+def update_workspace_fit_tolerance(
+    store: ProjectStore, snapshot: ProjectSnapshot, tolerance_mm: float
+) -> Result[tuple[ProjectSnapshot, WorkspaceConversion | None]]:
+    """Set the CAD fit tolerance and refit any current measured rings."""
+
+    def prepare() -> tuple[
+        WireDocument, BaselineReview | None, tuple[Line | Arc | Circle, ...]
+    ]:
+        path = snapshot.asset_path("settings_path")
+        values = (
+            {"schema": 1, **asdict(resolve_cli_settings())}
+            if path is None
+            else read_document(Slot.SETTINGS, path).as_dict()
+        )
+        values["tolerance_mm"] = tolerance_mm
+        document = encode_document(Slot.SETTINGS, values)
+        if snapshot.asset_path("rings_path") is None:
+            return document, None, ()
+        current = load_project_review(snapshot)
+        if isinstance(current, Failure):
+            raise ContractError(current.diagnostics[0])
+        rings, settings = current.value
+        review = _preview_baseline(
+            rings,
+            replace(reconstruction_settings(settings), tolerance_mm=tolerance_mm),
+            expected_holes=settings.expected_holes,
+            allow_unverified=False,
+            report_requested=False,
+        )
+        return document, review, dxf_preview_primitives(review.dxf)
+
+    prepared = contract_result(prepare)
+    if isinstance(prepared, Failure):
+        return prepared
+    settings, review, geometry = prepared.value
+    committed = store.commit(
+        expected_revision=snapshot.revision,
+        assets={"settings_path": settings.data, "report_path": None},
+    )
+    if isinstance(committed, Failure):
+        return committed
+    updated = committed.value
+    if review is None:
+        return Ok((updated, None))
+    return Ok(
+        (updated, WorkspaceConversion(updated, review, geometry)),
+        review.publication_blocks,
+    )
 
 
 def publish_workspace_conversion(
@@ -1164,7 +1216,9 @@ def convert_workspace_capture(
 ) -> Result[WorkspaceConversion]:
     """Detect, reconstruct and audit the current camera capture before review."""
 
-    def prepare() -> tuple[WireDocument, BaselineReview]:
+    def prepare() -> tuple[
+        WireDocument, BaselineReview, tuple[Line | Arc | Circle, ...]
+    ]:
         profile = _workspace_calibration(snapshot)
         values = profile.as_dict()
         verification, plane = values["verification"], values["plane"]
@@ -1233,12 +1287,12 @@ def convert_workspace_capture(
             allow_unverified=False,
             report_requested=False,
         )
-        return rings, review
+        return rings, review, dxf_preview_primitives(review.dxf)
 
     prepared = contract_result(prepare)
     if isinstance(prepared, Failure):
         return prepared
-    rings, review = prepared.value
+    rings, review, preview_geometry = prepared.value
     committed = store.commit(
         expected_revision=snapshot.revision,
         assets={
@@ -1248,7 +1302,10 @@ def convert_workspace_capture(
     )
     if isinstance(committed, Failure):
         return committed
-    return Ok(WorkspaceConversion(committed.value, review), review.publication_blocks)
+    return Ok(
+        WorkspaceConversion(committed.value, review, preview_geometry),
+        review.publication_blocks,
+    )
 
 
 def calibrate_intrinsics(

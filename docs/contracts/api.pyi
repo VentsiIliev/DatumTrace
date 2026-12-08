@@ -732,7 +732,11 @@ def verify_workspace_session(
 class WorkspaceConversion:
     snapshot: ProjectSnapshot
     review: BaselineReview
+    preview_geometry: tuple[Line | Arc | Circle, ...] = ()
 
+def update_workspace_fit_tolerance(
+    store: ProjectStore, snapshot: ProjectSnapshot, tolerance_mm: float
+) -> Result[tuple[ProjectSnapshot, WorkspaceConversion | None]]: ...
 def convert_workspace_capture(
     store: ProjectStore,
     snapshot: ProjectSnapshot,

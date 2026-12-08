@@ -546,10 +546,18 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         window._convert_button.click()
         until(window._export_button.isEnabled)
         assert window._cad_panel.isVisible()
-        outer = window._cad_view.contentsRect()
-        pixmap = window._cad_view.pixmap()
-        assert not pixmap.isNull()
-        assert pixmap.width() <= outer.width() and pixmap.height() <= outer.height()
+        view = window._cad_view
+        assert view._outline is not None
+        assert (
+            view.viewport()
+            .rect()
+            .contains(
+                view.mapFromScene(view._outline.path().boundingRect()).boundingRect()
+            )
+        )
+        assert view._vertices and all(marker.isVisible() for marker in view._vertices)
+        window._cad_vertices.setChecked(False)
+        assert all(not marker.isVisible() for marker in view._vertices)
         window._export_button.click()
         until(lambda: output.exists() and "Exported" in window._status.text())
         import ezdxf

@@ -55,7 +55,8 @@ Keyboard behavior: Tab follows the visual order. Space activates the focused con
 | Launch with a configured camera | Show the live feed and make Capture available when the first frame arrives. |
 | Captured a raw frame | Preserve the original, display it in the camera pane, and make Convert available. Back to live view returns to the running stream. A missing or incompatible setup gives an actionable diagnostic. |
 | Convert without a saved calibration | Show “System is not calibrated” and direct the operator to Setup → Calibrate. Keep the original capture. |
-| Verified session and compatible capture and Work Area | Convert runs detection and reconstruction and displays the audited candidate. |
+| Verified session and compatible capture and Work Area | Convert runs detection and reconstruction. The DXF pane shows the reopened vector geometry on a millimetre grid with fit, zoom, pan, and optional vertices. |
+| Operator changes CAD fit tolerance | Refit the saved measured rings and refresh the DXF preview. Preserve the source and measured rings. The next export uses the new reviewed candidate. |
 | Operator selects Export and a destination | The displayed digest is acknowledged for publication through the revision guard. An existing destination needs explicit overwrite confirmation. |
 | Work Area draft open or stale | The modal editor keeps operator actions unavailable. Stale saved selections block conversion. A committed reset explicitly restores full-frame processing. |
 | New capture or setup edit | Clear the converted preview on a new capture, committed Work Area change or calibration update. A driver control write starts a new acquisition session and requires verification before further conversion. |
