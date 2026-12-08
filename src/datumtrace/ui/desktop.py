@@ -1213,15 +1213,18 @@ class MainWindow(QMainWindow):
             and camera.preview_is_compressed
             and self._status.text() == "Choose a camera in Setup to begin."
         ):
-            self._status.setText(
-                "Fast preview ready. Start a measurement session to capture."
-            )
+            self._status.setText("Fast preview ready. Capture or open Calibration.")
         if available and self._status.text() in {
             "Choose a camera in Setup to begin.",
-            "Fast preview ready. Start a measurement session to capture.",
+            "Fast preview ready. Capture or open Calibration.",
         }:
             self._status.setText("Camera ready. Capture a frame.")
-        self._convert_button.setEnabled(available and self._source_frame is not None)
+        self._convert_button.setEnabled(
+            available
+            and camera is not None
+            and camera.live_camera is not None
+            and self._source_frame is not None
+        )
         self._export_button.setEnabled(
             not busy
             and self._workspace_has_rings
@@ -1676,10 +1679,26 @@ class MainWindow(QMainWindow):
         edit_limits(self, load_limits(self._preferences), self._preferences)
 
     def _calibrate(self) -> None:
-        if self._camera_panel is not None and self._camera_panel.preview_is_compressed:
-            self._status.setText(
-                "Start a measurement session before opening calibration."
-            )
+        panel = self._camera_panel
+        if panel is not None and panel.preview_is_compressed:
+            self._status.setText("Preparing the camera for calibration…")
+
+            def open_when_ready(ready: bool) -> None:
+                if self._closing:
+                    return
+                if ready:
+                    self._status.setText("Camera ready. Capture a frame.")
+                    QTimer.singleShot(0, self._open_calibration)
+                else:
+                    self._status.setText(panel.status.text())
+
+            panel.prepare_measurement(open_when_ready)
+            self._refresh_actions()
+        else:
+            self._open_calibration()
+
+    def _open_calibration(self) -> None:
+        if self._closing:
             return
         if self._store is None:
             QMessageBox.information(
@@ -1717,6 +1736,11 @@ class MainWindow(QMainWindow):
             if wizard.exec() == QDialog.DialogCode.Accepted:
                 self._confirmed_session = wizard.verified_live_session
                 self._refresh_project()
+                self._status.setText(
+                    "Calibration saved. Capture a part."
+                    if self._confirmed_session is not None
+                    else "Calibration saved. Verify the camera session before converting."
+                )
         finally:
             if panel is not None and live is not None:
                 panel.preview_ready.disconnect(wizard.show_live_preview)

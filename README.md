@@ -39,10 +39,11 @@ determines which settings persist after a disconnect.
 
 **Use fast MJPG preview when starting the camera** is preselected for a saved
 resolution above 640 × 480 unless you have already saved a preference. Fast
-preview is for framing. Click **Start measurement session** when you are ready
-to capture or calibrate. This switches to an uncompressed stream at the same
-requested size and starts a new session. If the driver cannot negotiate MJPG at
-that size, DatumTrace opens the uncompressed mode and shows what it negotiated.
+preview is for framing. **Capture** and **Setup → Calibrate…** automatically
+switch to an uncompressed stream at the same requested size. Camera settings
+also offers **Switch to uncompressed** for setting up camera presets.
+If the driver cannot negotiate MJPG at that size, DatumTrace opens the
+uncompressed mode and shows what it negotiated.
 
 Menu controls show only the options advertised by the driver. To set manual
 focus or white balance, switch its automatic control to **Off** and apply that
@@ -84,8 +85,11 @@ with its calibration evidence. **Restore Defaults** restores the application def
 records the selected region for the verified setup. [Calibration](docs/specs/05-calibration.md)
 and [Work Area](docs/specs/15-work-area.md) describe the checks.
 
-For a new camera session, place the independent reference, take a **Capture**,
-and use **Setup → Verify camera session…**. Remove the reference after it passes.
+Save calibration once for the fixed setup. **Convert** automatically uses the
+workspace's saved calibration. To check a reopened camera session with the
+same setup, place the independent reference, take a **Capture**, and use
+**Setup → Verify camera session…**. Remove the reference after it passes.
+Use **Setup → Calibrate…** again when the setup needs recalibration.
 With setup verified, the operator workflow is:
 
 1. **Capture** saves the full-resolution image and shows it in the camera pane.

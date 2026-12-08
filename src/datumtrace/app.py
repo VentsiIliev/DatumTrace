@@ -1142,7 +1142,7 @@ def convert_workspace_capture(
                 diagnostic(
                     "STALE_CALIBRATION",
                     "calibration",
-                    "Capture the reference and verify this camera session in Setup first.",
+                    "Verify this camera session using the saved calibration. Capture the reference, then choose Setup → Verify camera session.",
                 )
             )
         capture = issuance.issue_camera_capture(

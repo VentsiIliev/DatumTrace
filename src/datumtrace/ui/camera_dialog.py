@@ -63,6 +63,7 @@ class CameraDialog(QDialog):
         self._capture_revision: int | None = None
         self._request_settings_read = False
         self._start_measurement = False
+        self._measurement_ready: Callable[[bool], None] | None = None
         self._controls_pending: dict[str, int] | None = None
         self._preset_pending: Callable[[], None] | None = None
         self._preset_busy = False
@@ -84,7 +85,7 @@ class CameraDialog(QDialog):
         self._prefer_fast.setChecked(
             bool(preferences.value("camera_fast_preview", high_resolution, type=bool))
         )
-        self._measurement_button = QPushButton("Start measurement session", self)
+        self._measurement_button = QPushButton("Switch to uncompressed", self)
         self._measurement_button.clicked.connect(self._switch_to_measurement)
         self._measurement_button.hide()
         self.preview = ImagePreview("Start the camera to see the live image.", self)
@@ -138,6 +139,7 @@ class CameraDialog(QDialog):
             settings_layout = QVBoxLayout(settings)
             settings_layout.addLayout(self._form)
             settings_layout.addWidget(self.connect_button)
+            settings_layout.addWidget(self._measurement_button)
             presets = QFormLayout()
             self._preset_role = QComboBox(settings)
             self._preset_role.addItem("Calibration", "calibration")
@@ -179,9 +181,7 @@ class CameraDialog(QDialog):
             layout.addLayout(self._form)
         layout.addWidget(self.preview, 1)
         layout.addWidget(self.status)
-        if embedded:
-            layout.addWidget(self._measurement_button)
-        else:
+        if not embedded:
             self._prefer_fast.hide()
         if not embedded:
             actions = QHBoxLayout()
@@ -258,13 +258,17 @@ class CameraDialog(QDialog):
         self.height_px.setEnabled(editable)
         self._prefer_fast.setEnabled(editable)
         self.connect_button.setText("Stop camera" if active else "Start camera")
-        self.connect_button.setEnabled(editable or (active and not stopping))
+        switching = self._measurement_ready is not None
+        self.connect_button.setEnabled(
+            not switching and (editable or (active and not stopping))
+        )
         self.capture_button.setEnabled(
             self._store is not None
-            and self.live_camera is not None
+            and self._active_camera is not None
             and self._has_preview
             and self._capture_revision is None
             and not self._preset_busy
+            and not switching
             and not stopping
         )
         self.area_button.setEnabled(
@@ -274,7 +278,7 @@ class CameraDialog(QDialog):
         self._measurement_button.setVisible(
             self._embedded and self.preview_is_compressed
         )
-        self._measurement_button.setEnabled(not stopping)
+        self._measurement_button.setEnabled(not stopping and not switching)
 
     def _submit(
         self,
@@ -321,6 +325,7 @@ class CameraDialog(QDialog):
             self.status.setText(
                 "Select a camera or enter a /dev/ path. Set both dimensions or leave both at Default."
             )
+            self._finish_measurement(False)
             return
         self.status.setText("Opening camera…")
         size = (width, height) if width and height else None
@@ -335,15 +340,35 @@ class CameraDialog(QDialog):
             return app.open_live_camera(Path(device), requested_size=size)
 
         self._submit(
-            open_stream, lambda result: self._connected(result, fast_requested=fast)
+            open_stream,
+            lambda result: self._connected(result, fast_requested=fast),
+            obsolete=lambda: self._camera_error(
+                "The setup changed while opening the camera."
+            ),
         )
 
     def _switch_to_measurement(self) -> None:
-        if self.preview_is_compressed:
+        self.prepare_measurement(lambda _ready: None)
+
+    def prepare_measurement(self, finished: Callable[[bool], None]) -> None:
+        """Switch a fast preview to a fresh uncompressed stream if needed."""
+        if self._measurement_ready is not None:
+            finished(False)
+        elif self.live_camera is not None:
+            finished(True)
+        elif self.preview_is_compressed:
+            self._measurement_ready = finished
             self._start_measurement = True
             self._disconnecting = True
-            self.status.setText("Starting an uncompressed measurement session…")
+            self.status.setText("Opening the uncompressed camera stream…")
             self._refresh_actions()
+        else:
+            finished(False)
+
+    def _finish_measurement(self, ready: bool) -> None:
+        finished, self._measurement_ready = self._measurement_ready, None
+        if finished is not None:
+            finished(ready)
 
     def _connected(
         self, result: app.Result[app.LiveCamera], *, fast_requested: bool
@@ -390,7 +415,11 @@ class CameraDialog(QDialog):
 
     @property
     def capture_pending(self) -> bool:
-        return self._capture_revision is not None or self._preset_busy
+        return (
+            self._capture_revision is not None
+            or self._preset_busy
+            or self._measurement_ready is not None
+        )
 
     def _preset_key(self, camera: app.LiveCamera) -> str:
         role = self._preset_role.currentData()
@@ -413,7 +442,7 @@ class CameraDialog(QDialog):
         )
         if not self._preset_busy:
             self._preset_status.setText(
-                "Start a measurement session to use presets."
+                "Switch to uncompressed to use presets."
                 if camera is None
                 else "Preset saved for this camera and mode."
                 if saved
@@ -603,12 +632,19 @@ class CameraDialog(QDialog):
 
     def _camera_error(self, message: str) -> None:
         self._capture_revision = None
+        self._start_measurement = False
         self._disconnecting = self._camera is not None
         self.status.setText(
             message + " Check the device path and close other apps using the camera."
         )
+        self._finish_measurement(False)
 
     def _request_capture(self) -> None:
+        self.prepare_measurement(self._queue_capture)
+
+    def _queue_capture(self, ready: bool) -> None:
+        if not ready:
+            return
         self._capture_revision = self._worker.revision
         self.status.setText("Saving a full-resolution camera image…")
         self._refresh_actions()
@@ -631,6 +667,8 @@ class CameraDialog(QDialog):
         self.preview.show_image(pixmap)
         self.preview_ready.emit(pixmap)
         self._has_preview = True
+        if self.live_camera is not None:
+            self._finish_measurement(True)
 
     def _capture_finished(
         self, result: app.Result[tuple[app.ProjectSnapshot, app.SourceCapture]]
@@ -680,6 +718,7 @@ class CameraDialog(QDialog):
                 self.preview.show_placeholder("Camera stopped.")
                 self._submit(camera.close, lambda _value: None)
             elif self._exit_requested:
+                self._finish_measurement(False)
                 self._poll.stop()
                 if self._shutdown is not None:
                     self._shutdown()

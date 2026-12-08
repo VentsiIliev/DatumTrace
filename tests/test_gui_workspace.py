@@ -490,8 +490,9 @@ def test_calibration_wizard_uses_board_fields_and_saves_live_views(
         opened.value.close()
 
 
+@pytest.mark.parametrize("action", ["capture", "calibrate"])
 def test_fast_preview_switches_to_new_uncompressed_session(
-    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qt_app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
 ) -> None:
     from time import monotonic, sleep
 
@@ -559,22 +560,34 @@ def test_fast_preview_switches_to_new_uncompressed_session(
         until(
             lambda: panel.preview_is_compressed and not panel.preview.pixmap().isNull()
         )
-        assert not window._capture_button.isEnabled()
+        until(window._capture_button.isEnabled)
         assert panel._active_camera is not None
         fast_id = panel._active_camera.session_id
         blocked = app.contract_result(panel._active_camera.capture)
         assert isinstance(blocked, app.Failure)
         assert blocked.diagnostics[0].code == "SETUP_NOT_CONFIRMED"
         assert store.snapshot().revision == 0
-        panel._measurement_button.click()
+        if action == "capture":
+            window._capture_button.click()
+            until(lambda: store.snapshot().revision == 1)
+            assert store.snapshot().asset_path("source_path").is_file()
+        else:
+            opened = []
+
+            def open_wizard(wizard):
+                opened.append(wizard._live_camera)
+                return 0
+
+            monkeypatch.setattr(CalibrationWizard, "exec", open_wizard)
+            window._calibrate()
+            until(lambda: bool(opened))
+            assert opened == [panel.live_camera]
+            assert store.snapshot().revision == 0
         until(window._capture_button.isEnabled)
         assert panel.live_camera is not None
         assert panel.live_camera.session_id != fast_id
         assert [stream.fast for stream in streams] == [True, False]
         assert settings.value("camera_fast_preview", type=bool)
-        window._capture_button.click()
-        until(lambda: store.snapshot().revision == 1)
-        assert store.snapshot().asset_path("source_path").is_file()
     finally:
         window.close()
         until(lambda: not window.isVisible())

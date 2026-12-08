@@ -368,7 +368,12 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
         window._switch_view.click()
         assert window._image_stack.currentWidget() is window._source_view
         window._convert_button.click()
-        until(lambda: "verify this camera session" in window._status.text())
+        until(
+            lambda: (
+                "Verify this camera session using the saved calibration"
+                in window._status.text()
+            )
+        )
         assert not window._export_button.isEnabled()
         window._verify_session()
         until(lambda: "Session verified" in window._status.text())
@@ -453,7 +458,12 @@ white_balance_automatic 0x0098090c (bool) : default=0 value=0
             )
         )
         window._convert_button.click()
-        until(lambda: "verify this camera session" in window._status.text())
+        until(
+            lambda: (
+                "Verify this camera session using the saved calibration"
+                in window._status.text()
+            )
+        )
         assert window._cad_panel.isHidden()
         assert output.exists()
     finally:

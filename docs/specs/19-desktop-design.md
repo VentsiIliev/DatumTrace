@@ -28,10 +28,10 @@ and review. The Work Area editor uses the last saved frame while the stream
 remains open. Use CLI diagnostics for detailed uniformity measurements.
 
 Fast preview requests MJPG at 30 FPS with a shallow driver buffer. It is an
-optional framing stream. **Start measurement session** closes it and opens an
-uncompressed stream with a new session identity. Capture and live calibration
-require that measurement stream. Show the negotiated preview format and any
-fallback to the uncompressed mode.
+optional framing stream. **Capture** and **Calibrate** automatically close it
+and open an uncompressed stream with a new session identity. **Convert** uses the
+workspace's saved calibration after that session is verified. Show the negotiated
+preview format and any fallback to the uncompressed mode.
 
 The operator can save and apply Calibration and Part capture control presets
 for the current uncompressed mode. Presets verify the applied controls after
