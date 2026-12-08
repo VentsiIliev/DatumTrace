@@ -8,10 +8,16 @@ from io import StringIO
 
 import ezdxf
 import numpy as np
+import pytest
+from shapely.geometry import Polygon
 from test_detection import _verified_inputs
 
 from datumtrace import app
-from datumtrace.export.cad import dxf_preview_primitives, write_geometry_dxf
+from datumtrace.export.cad import (
+    _discrete_boundary_deviation,
+    dxf_preview_primitives,
+    write_geometry_dxf,
+)
 
 
 def _synthetic_rings(points: tuple[tuple[float, float], ...]) -> app.Rings:
@@ -32,6 +38,16 @@ def _settings(*, enabled: bool = True) -> app.ReconstructionSettings:
     return app.ReconstructionSettings(
         enabled, 0.1, 25.0, "lower_left", "cad", "bulge", 1, "off"
     )
+
+
+def test_indexed_boundary_deviation_matches_dxf_audit_metric() -> None:
+    first = Polygon([(0, 0), (12, 0), (12, 9), (0, 9)])
+    second = Polygon([(0, 0), (6, -0.15), (12, 0), (12, 9), (0, 9)])
+    expected = first.boundary.hausdorff_distance(second.boundary)
+    assert expected == pytest.approx(0.15)
+    assert _discrete_boundary_deviation(first, second) == pytest.approx(expected)
+    assert _discrete_boundary_deviation(second, first) == pytest.approx(expected)
+    assert _discrete_boundary_deviation(first, first) == 0
 
 
 def test_fit_disabled_preserves_source_vertices_as_polyline() -> None:

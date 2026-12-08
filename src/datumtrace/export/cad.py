@@ -13,6 +13,7 @@ from ezdxf.entities import Arc as DxfArc
 from ezdxf.entities import Circle as DxfCircle
 from ezdxf.entities import Line as DxfLine
 from ezdxf.entities import LWPolyline
+from shapely import STRtree, linestrings, points  # type: ignore[import-untyped]
 from shapely.geometry import LineString, Polygon  # type: ignore[import-untyped]
 from shapely.ops import polygonize, unary_union  # type: ignore[import-untyped]
 
@@ -216,6 +217,24 @@ def _ring_polygons(entities) -> list[Polygon]:
     return list(polygonize(merged))
 
 
+def _discrete_boundary_deviation(first: Polygon, second: Polygon) -> float:
+    """Measure vertex-to-segment deviation in both directions using spatial indexes."""
+    first_coords = np.asarray(first.exterior.coords)
+    second_coords = np.asarray(second.exterior.coords)
+
+    def directed(source: np.ndarray, target: np.ndarray) -> float:
+        # Exterior coordinates include the repeated closing vertex.
+        segments = linestrings(np.stack((target[:-1], target[1:]), axis=1))
+        _, distances = STRtree(segments).query_nearest(
+            points(source[:-1]), all_matches=False, return_distance=True
+        )
+        return float(np.max(distances))
+
+    return max(
+        directed(first_coords, second_coords), directed(second_coords, first_coords)
+    )
+
+
 def _validate_reopened(data: bytes, geometry: Geometry) -> tuple[tuple[str, int], ...]:
     drawing = _reopen(data)
     audit = drawing.audit()
@@ -265,9 +284,8 @@ def _validate_reopened(data: bytes, geometry: Geometry) -> tuple[tuple[str, int]
         if (
             not reopened.is_valid
             or abs(reopened.area - candidate.area) / max(candidate.area, 1e-12) > 0.005
-            or reopened.boundary.hausdorff_distance(candidate.boundary)
-            > _TOLERANCE + 0.02
             or abs(reopened.area - source.area) / max(source.area, 1e-12) > 0.005
+            or _discrete_boundary_deviation(reopened, candidate) > _TOLERANCE + 0.02
         ):
             raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
         effective_tolerance = (
@@ -275,10 +293,7 @@ def _validate_reopened(data: bytes, geometry: Geometry) -> tuple[tuple[str, int]
             if geometry.settings.target == "cam" and ring.fallback
             else geometry.settings.tolerance_mm
         )
-        if (
-            reopened.boundary.hausdorff_distance(source.boundary)
-            > effective_tolerance + 0.02
-        ):
+        if _discrete_boundary_deviation(reopened, source) > effective_tolerance + 0.02:
             raise ContractError(diagnostic("DXF_AUDIT_FAILED", "export"))
     counts: dict[str, int] = {"LINE": 0, "ARC": 0, "CIRCLE": 0, "LWPOLYLINE": 0}
     for entity in entities:
