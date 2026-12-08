@@ -232,6 +232,7 @@ __all__ = [
     "load_camera_diagnostics",
     "load_contract",
     "load_intrinsics_checkpoint",
+    "load_plane_checkpoint",
     "load_project_review",
     "load_project_settings",
     "load_project_source",
@@ -252,6 +253,7 @@ __all__ = [
     "resolve_work_area",
     "run_intrinsics_attempt",
     "save_live_capture",
+    "save_plane_checkpoint",
     "save_workspace_calibration",
     "strict_json",
     "undistorted_preview",
@@ -1432,6 +1434,69 @@ def calibrate_plane(
     if isinstance(outcome, Failure):
         return CalibrationResult("failed", None, outcome.diagnostics)
     return outcome.value
+
+
+def _is_plane_checkpoint(values: JsonObject) -> bool:
+    mapping = values["plane"]
+    return (
+        mapping is not None
+        and mapping["status"] == "passed"
+        and values["verification"] is None
+    )
+
+
+def save_plane_checkpoint(path: Path, profile: WireDocument) -> Diagnostic | None:
+    """Keep the last passing plane fit independently of reference verification."""
+    if profile.slot is not Slot.CALIBRATION or not _is_plane_checkpoint(
+        profile.as_dict()
+    ):
+        return diagnostic(
+            "CALIBRATION_QUALITY",
+            "calibration",
+            "Only a passing plane fit can be saved for reuse.",
+            artifact=str(path),
+        )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        return diagnostic("WRITE_FAILED", "export", str(error), artifact=str(path))
+    return atomic_publish(path, profile.data, overwrite=True)
+
+
+def load_plane_checkpoint(
+    path: Path, *, current_profile: WireDocument
+) -> Result[WireDocument]:
+    """Resume a plane fit only when the camera, board and intrinsics still match."""
+    loaded = load_contract(Slot.CALIBRATION, path)
+    if isinstance(loaded, Failure):
+        return loaded
+    saved = loaded.value.as_dict()
+    current = current_profile.as_dict()
+    if not _is_plane_checkpoint(saved):
+        return Failure(
+            (
+                diagnostic(
+                    "CALIBRATION_QUALITY",
+                    "calibration",
+                    "The saved checkpoint must contain a passing plane fit before reference verification.",
+                    artifact=str(path),
+                ),
+            )
+        )
+    if current_profile.slot is not Slot.CALIBRATION or any(
+        saved[key] != current[key] for key in ("camera", "board", "intrinsics")
+    ):
+        return Failure(
+            (
+                diagnostic(
+                    "SETUP_NOT_CONFIRMED",
+                    "calibration",
+                    "Saved plane mapping requires the same camera settings, board and intrinsics.",
+                    artifact=str(path),
+                ),
+            )
+        )
+    return loaded
 
 
 def verify_reference(

@@ -799,6 +799,10 @@ def calibrate_plane(
     cancel: CancelCheck | None = None,
     limits: PlaneLimits = ...,
 ) -> CalibrationResult: ...
+def save_plane_checkpoint(path: Path, profile: WireDocument) -> Diagnostic | None: ...
+def load_plane_checkpoint(
+    path: Path, *, current_profile: WireDocument
+) -> Result[WireDocument]: ...
 def verify_reference(
     frame: Frame,
     profile: CalibrationProfile,

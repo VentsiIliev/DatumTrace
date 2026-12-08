@@ -34,7 +34,9 @@ def plane_fixture():
     return profile.value, frame.value, board, corners
 
 
-def test_plane_recovers_y_up_mapping_and_excludes_outliers(plane_fixture, monkeypatch):
+def test_plane_recovers_y_up_mapping_and_excludes_outliers(
+    plane_fixture, monkeypatch, tmp_path
+):
     profile, frame, board, corners = plane_fixture
     training, holdout = _split(corners, board)
     assert holdout == [
@@ -112,6 +114,15 @@ def test_plane_recovers_y_up_mapping_and_excludes_outliers(plane_fixture, monkey
     assert app.decode_contract(app.Slot.CALIBRATION, result.profile.data) == app.Ok(
         result.profile
     )
+    checkpoint = tmp_path / "calibration-captures" / "resume-plane.json"
+    assert app.save_plane_checkpoint(checkpoint, result.profile) is None
+    assert app.load_plane_checkpoint(
+        checkpoint, current_profile=modified.value
+    ) == app.Ok(result.profile)
+    incompatible = app.load_plane_checkpoint(checkpoint, current_profile=profile)
+    assert isinstance(incompatible, app.Failure)
+    assert incompatible.diagnostics[0].code == "SETUP_NOT_CONFIRMED"
+    assert result.profile.as_dict()["verification"] is None
 
 
 @pytest.mark.parametrize(

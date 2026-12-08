@@ -126,6 +126,7 @@ class CalibrationWizard(QDialog):
         self._intrinsics_checkpoint = (
             self._capture_dir.parent / "resume-intrinsics.json"
         )
+        self._plane_checkpoint = self._capture_dir.parent / "resume-plane.json"
         self._capture_setup: app.Camera | None = None
         self._training_captures: list[Path] = []
         self._holdout_captures: list[Path] = []
@@ -341,6 +342,9 @@ class CalibrationWizard(QDialog):
             lambda: self._capture_calibration_view("plane")
         )
         form.addRow(self._capture_plane)
+        self._reuse_plane_button = QPushButton("Reuse saved plane mapping", self)
+        self._reuse_plane_button.clicked.connect(self._reuse_plane)
+        form.addRow(self._reuse_plane_button)
         self._pose_id = QLineEdit(self)
         self._pose_id.setPlaceholderText("Stable setup pose identity")
         self._offset = QLineEdit("0", self)
@@ -428,6 +432,7 @@ class CalibrationWizard(QDialog):
         self._undo_training.setEnabled(collect and bool(self._training_captures))
         self._undo_holdout.setEnabled(collect and bool(self._holdout_captures))
         self._capture_plane.setEnabled(live and idle)
+        self._reuse_plane_button.setEnabled(idle and self._plane_checkpoint.is_file())
         self._capture_reference.setEnabled(
             live and idle and self._verified_profile is None
         )
@@ -861,6 +866,56 @@ class CalibrationWizard(QDialog):
             raise ValueError("Could not read image: " + str(path))  # noqa: TRY004
         return result.value
 
+    def _reuse_plane(self) -> None:
+        profile = self._profile
+        if profile is None:
+            self._status.setText("Complete the intrinsics review first.")
+            return
+        if (
+            QMessageBox.question(
+                self,
+                "Reuse plane mapping",
+                "Have the camera mount and work surface stayed fixed since this plane mapping?",
+                defaultButton=QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+
+        def complete(result: app.Result[app.WireDocument]) -> None:
+            if isinstance(result, app.Failure):
+                self._show_failure(result)
+                return
+            plane = result.value.as_dict()["plane"]
+            self._pose_id.setText(plane["pose_id"])
+            self._offset.setText(str(plane["board_plane_offset_mm"]))
+            self._review_plane(
+                result.value,
+                "Saved plane mapping loaded. Verify the reference to continue.",
+            )
+
+        self._submit(
+            lambda _snapshot, _cancelled: app.load_plane_checkpoint(
+                self._plane_checkpoint, current_profile=profile
+            ),
+            complete,
+        )
+
+    def _review_plane(self, profile: app.WireDocument, status: str) -> None:
+        self._profile = profile
+        plane = profile.as_dict()["plane"]
+        residuals = plane["holdout_errors_mm"]
+        rms = (sum(value * value for value in residuals) / len(residuals)) ** 0.5
+        self._plane_summary.setText(
+            f"Passed · {len(plane['training_ids'])} training corners · "
+            f"{len(plane['inlier_ids'])} inliers · {len(plane['holdout_ids'])} withheld corners · "
+            f"hold-out RMS {rms:.4f} mm · max {max(residuals):.4f} mm · "
+            f"{len(plane['hull_mm'])}-vertex validated hull"
+        )
+        self._status.setText(status)
+        self._stage = 4
+        self._show_stage()
+
     def _run_plane(self) -> None:
         if self._profile is None:
             self._status.setText("Complete the intrinsics review first.")
@@ -878,12 +933,26 @@ class CalibrationWizard(QDialog):
         profile = self._profile
         limits = self._fit_limits[1]
 
-        def operation(_snapshot: object, cancelled: Event) -> app.CalibrationResult:
-            return app.calibrate_plane(
+        def operation(
+            _snapshot: object, cancelled: Event
+        ) -> tuple[app.CalibrationResult, app.Diagnostic | None]:
+            fit = app.calibrate_plane(
                 image, profile, setup, cancel=cancelled.is_set, limits=limits
             )
+            if (
+                fit.status == "success"
+                and fit.profile is not None
+                and not cancelled.is_set()
+            ):
+                return fit, app.save_plane_checkpoint(
+                    self._plane_checkpoint, fit.profile
+                )
+            return fit, None
 
-        def complete(fit: app.CalibrationResult) -> None:
+        def complete(
+            result: tuple[app.CalibrationResult, app.Diagnostic | None],
+        ) -> None:
+            fit, checkpoint_error = result
             plane = fit.profile.as_dict()["plane"] if fit.profile is not None else None
             counts = (
                 f"{len(plane['training_ids'])} training corners · "
@@ -899,19 +968,12 @@ class CalibrationWizard(QDialog):
                     f"Plane mapping failed: {details or 'mapping gates not met'}"
                 )
                 return
-            self._profile = fit.profile
-            residuals = plane["holdout_errors_mm"]
-            rms = (sum(value * value for value in residuals) / len(residuals)) ** 0.5
-            self._plane_summary.setText(
-                f"Passed · {counts} · "
-                f"hold-out RMS {rms:.4f} mm · max {max(residuals):.4f} mm · "
-                f"{len(plane['hull_mm'])}-vertex validated hull"
-            )
-            self._status.setText(
+            status = (
                 "Plane mapping passed. Continue to independent reference verification."
             )
-            self._stage = 4
-            self._show_stage()
+            if checkpoint_error is not None:
+                status += f" Could not save it for reuse. {checkpoint_error.message}"
+            self._review_plane(fit.profile, status)
 
         self._submit(operation, complete)
 

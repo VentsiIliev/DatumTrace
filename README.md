@@ -79,8 +79,10 @@ in the editor and apply. The verified calibration saves the selection for
 later conversion and session checks.
 The wizard saves the last successful intrinsics in the workspace.
 Choose **Reuse saved intrinsics** on **Board views** to continue with the same
-camera and settings. The wizard still asks for plane mapping and reference
-verification. See the [temporary workflow testing limit](docs/specs/05-calibration.md#intrinsics).
+camera and settings. The wizard also saves a passing plane fit. Choose
+**Reuse saved plane mapping** if the mount and work surface have stayed
+fixed. Continue to reference verification. See the
+[temporary workflow testing limit](docs/specs/05-calibration.md#intrinsics).
 For workflow testing, use **Setup → Advanced calibration limits…** or
 **Advanced limits…** in the wizard. Changes apply to the next fit and are saved
 with its calibration evidence. **Restore Defaults** restores the application defaults.
