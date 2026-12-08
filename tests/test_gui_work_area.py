@@ -60,22 +60,28 @@ def test_work_area_editor_draws_and_validates_rectangle(qt_app: QApplication) ->
         editor.close()
 
 
+@pytest.mark.parametrize("required", [False, True])
 def test_work_area_editor_requires_explicit_setup_confirmation_for_binding(
     qt_app: QApplication,
+    required: bool,
 ) -> None:
     image, _ = _image()
     editor = WorkAreaEditor(
         image,
         binding=(app.Digest("a" * 64), "verified-pose"),
         image_is_undistorted=True,
+        require_setup_confirmation=required,
     )
     qt_app.processEvents()
     try:
         editor.canvas.reset_full_frame()
+        editor._validate()
         editor.confirm_setup.setChecked(False)
+        assert editor.apply_button.isEnabled() is not required
         unbound = editor.canvas.to_work_area(boundary_margin_px=10)
         assert unbound.imaging_signature is None
         editor.confirm_setup.setChecked(True)
+        assert editor.apply_button.isEnabled()
         bound = editor.canvas.to_work_area(
             boundary_margin_px=10, binding=editor._binding
         )

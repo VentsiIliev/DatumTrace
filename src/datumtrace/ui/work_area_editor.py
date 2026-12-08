@@ -406,6 +406,7 @@ class WorkAreaEditor(QDialog):
         *,
         binding: tuple[Digest, str] | None = None,
         image_is_undistorted: bool = False,
+        require_setup_confirmation: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -417,6 +418,7 @@ class WorkAreaEditor(QDialog):
         self.resize(960, 680)
         self._result: WorkArea | None = None
         self._binding = binding
+        self._require_setup_confirmation = require_setup_confirmation
         self.canvas = WorkAreaCanvas(image, area, parent=self)
         self.mode = QComboBox(self)
         self.mode.addItem("Rectangle", "rectangle")
@@ -517,7 +519,15 @@ class WorkAreaEditor(QDialog):
                     else "unbound until setup is confirmed."
                 )
             )
-            self.apply_button.setEnabled(True)
+            needs_confirmation = (
+                self._require_setup_confirmation
+                and self._result.imaging_signature is None
+            )
+            if needs_confirmation:
+                self.validity.setText(
+                    "Confirm the camera setup above to apply this Work Area."
+                )
+            self.apply_button.setEnabled(not needs_confirmation)
         except (ValueError, RuntimeError) as error:
             self._result = None
             self.validity.setText(f"Invalid draft · {error}")
@@ -525,7 +535,7 @@ class WorkAreaEditor(QDialog):
 
     def _apply(self) -> None:
         self._validate()
-        if self._result is not None:
+        if self.apply_button.isEnabled():
             self.accept()
 
     @property

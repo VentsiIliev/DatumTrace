@@ -1026,18 +1026,15 @@ class CalibrationWizard(QDialog):
                 pixels, width, height, width, QImage.Format.Format_Grayscale8
             ).copy()
             editor = WorkAreaEditor(
-                image, area, binding=binding, image_is_undistorted=True, parent=self
+                image,
+                area,
+                binding=binding,
+                image_is_undistorted=True,
+                require_setup_confirmation=True,
+                parent=self,
             )
             if editor.exec() != QDialog.DialogCode.Accepted or editor.work_area is None:
                 self._status.setText("Work Area unchanged.")
-                return
-            if (
-                editor.work_area.imaging_signature,
-                editor.work_area.pose_id,
-            ) != binding:
-                self._status.setText(
-                    "Confirm the camera setup in Set Work Area before applying."
-                )
                 return
             self._reference_area = editor.work_area
             self._status.setText("Work Area set. Verify the reference to continue.")
@@ -1064,6 +1061,10 @@ class CalibrationWizard(QDialog):
             area = self._reference_area or self._saved_reference_area()
             if area is None:
                 raise ValueError("Choose Set Work Area before verifying the reference.")
+            if area.imaging_signature is None:
+                raise ValueError(
+                    "The Work Area is an unconfirmed draft. Click Set Work Area, confirm the camera setup, then click Apply."
+                )
             mapping = self._profile.as_dict()["plane"]
             if mapping is None or (
                 area.image_size != frame.image_size
