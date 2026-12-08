@@ -33,6 +33,8 @@ Non-default workflow limits are stored in the affected fit's optional `limits` o
 
 The session verification record carries `session_id`, `pose_id`, `calibration_sha256`, `reference_sha256`, `reference_image_sha256`, `reference_id`, `feature_id`, `reference_mm` (positive), `measured_mm` (positive or null), `verified_at` and `status` (`passed|failed|stale`). A passed record requires measured value and residual ≤ 0.30 mm. For an eligible capture the archive stores a passed verification value and a separate capture record, which contains its own capture timestamp, session and pose. A change to the live profile does not modify an archived record.
 
+Verification with an explicit Work Area includes its canonical digest in optional `work_area_sha256`. Standalone and older full-frame evidence may omit it. The verification digest includes the field when present.
+
 `reference.json` contains `reference_id`, `feature_id`, `kind: "rectangle_long_side"`, `length_mm` and `short_side_mm` with `length_mm > short_side_mm > 0`, and `measurement_id` identifying the independent measurement. The short-side value disambiguates the artifact and is recorded in evidence.
 
 ### Settings, Work Area and project manifest

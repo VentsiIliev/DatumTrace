@@ -132,7 +132,8 @@ class CalibrationWizard(QDialog):
         self._live_reference_path: Path | None = None
         self._live_reference_hash: app.Digest | None = None
         self.verified_live_session: str | None = None
-        self._verified_reference: bytes | None = None
+        self._verified_reference: app.WireDocument | None = None
+        self._reference_area: app.WorkArea | None = None
         self._profile: app.WireDocument | None = None
         self._last_fit_log: Path | None = None
         self._verified_profile: app.WireDocument | None = None
@@ -353,7 +354,7 @@ class CalibrationWizard(QDialog):
     def _build_reference_page(self) -> None:
         _, form = self._page(
             "5 · Reference verification",
-            "Enter the independent rectangle measurements. Place only the reference on the panel and capture it. Saving requires passing the ±0.30 mm check.",
+            "Capture the independently measured rectangle. Set the Work Area around the usable backlight, then verify the reference. Saving requires passing the ±0.30 mm check.",
         )
         self._reference_image = self._add_path(form, "Reference image")
         self._capture_reference = QPushButton("Capture reference", self)
@@ -361,6 +362,9 @@ class CalibrationWizard(QDialog):
             lambda: self._capture_calibration_view("reference")
         )
         form.addRow(self._capture_reference)
+        self._set_reference_area = QPushButton("Set Work Area…", self)
+        self._set_reference_area.clicked.connect(self._edit_reference_area)
+        form.addRow(self._set_reference_area)
         self._reference_fields = ReferenceFields(self)
         self._reference_fields.import_button.clicked.connect(
             lambda: self._import_definition(
@@ -427,6 +431,7 @@ class CalibrationWizard(QDialog):
         self._capture_reference.setEnabled(
             live and idle and self._verified_profile is None
         )
+        self._set_reference_area.setEnabled(idle and self._verified_profile is None)
         self._board_fields.setEnabled(idle)
         self._reference_fields.setEnabled(idle and self._verified_profile is None)
 
@@ -910,6 +915,76 @@ class CalibrationWizard(QDialog):
 
         self._submit(operation, complete)
 
+    def _saved_reference_area(self) -> app.WorkArea | None:
+        path = self._store.snapshot().asset_path("work_area_path")
+        if path is None:
+            return None
+        loaded = app.load_contract(app.Slot.WORK_AREA, path)
+        if isinstance(loaded, app.Failure):
+            raise app.ContractError(loaded.diagnostics[0])
+        return app.WorkArea.from_document(loaded.value)
+
+    def _edit_reference_area(self) -> None:
+        profile = self._profile
+        if profile is None or profile.as_dict()["plane"] is None:
+            self._status.setText("Complete plane mapping before setting the Work Area.")
+            return
+        try:
+            path = self._reference_image.text().strip()
+            if not path:
+                raise ValueError("Capture the reference or choose its image first.")
+            frame = self._read_frame(Path(path))
+            binding = (
+                app.imaging_signature(profile),
+                profile.as_dict()["plane"]["pose_id"],
+            )
+        except (OSError, ValueError) as error:
+            self._status.setText(str(error))
+            return
+        try:
+            area = self._reference_area or self._saved_reference_area()
+        except ValueError:
+            area = None
+        if area is not None and (
+            area.image_size != frame.image_size
+            or (
+                area.imaging_signature is not None
+                and (area.imaging_signature, area.pose_id) != binding
+            )
+        ):
+            area = None
+
+        def complete(result: app.Result[app.UndistortedPreview]) -> None:
+            if isinstance(result, app.Failure):
+                self._show_failure(result)
+                return
+            width, height = frame.image_size
+            pixels = result.value.gray8.tobytes()
+            image = QImage(
+                pixels, width, height, width, QImage.Format.Format_Grayscale8
+            ).copy()
+            editor = WorkAreaEditor(
+                image, area, binding=binding, image_is_undistorted=True, parent=self
+            )
+            if editor.exec() != QDialog.DialogCode.Accepted or editor.work_area is None:
+                self._status.setText("Work Area unchanged.")
+                return
+            if (
+                editor.work_area.imaging_signature,
+                editor.work_area.pose_id,
+            ) != binding:
+                self._status.setText(
+                    "Confirm the camera setup in Set Work Area before applying."
+                )
+                return
+            self._reference_area = editor.work_area
+            self._status.setText("Work Area set. Verify the reference to continue.")
+
+        self._submit(
+            lambda _snapshot, _cancelled: app.undistorted_preview(frame, profile),
+            complete,
+        )
+
     def _run_reference(self) -> None:
         if self._profile is None:
             self._status.setText("Complete plane mapping first.")
@@ -924,6 +999,18 @@ class CalibrationWizard(QDialog):
             declared = app.Reference(**values)
             path = Path(self._reference_image.text())
             frame = self._read_frame(path)
+            area = self._reference_area or self._saved_reference_area()
+            if area is None:
+                raise ValueError("Choose Set Work Area before verifying the reference.")
+            mapping = self._profile.as_dict()["plane"]
+            if mapping is None or (
+                area.image_size != frame.image_size
+                or area.imaging_signature != app.imaging_signature(self._profile)
+                or area.pose_id != mapping["pose_id"]
+            ):
+                raise ValueError(
+                    "The saved Work Area does not match this setup. Use Set Work Area to choose a new selection."
+                )
             session_id = self._session_id.text().strip()
             if not session_id:
                 raise ValueError("Session ID cannot be empty.")
@@ -951,6 +1038,7 @@ class CalibrationWizard(QDialog):
                 session_id=session_id,
                 verified_at=datetime.now(UTC),
                 cancel=cancelled.is_set,
+                work_area=area,
             )
 
         def complete(result: object) -> None:
@@ -971,7 +1059,8 @@ class CalibrationWizard(QDialog):
                 return
             self._profile = fit.profile
             self._verified_profile = fit.profile
-            self._verified_reference = reference.value.data
+            self._verified_reference = reference.value
+            self._reference_area = area
             self.verified_live_session = session_id if captured_live else None
             evidence = fit.profile.as_dict()["verification"]
             declared = evidence["reference_mm"]
@@ -989,20 +1078,18 @@ class CalibrationWizard(QDialog):
         self._submit(operation, complete)
 
     def _save_profile(self) -> None:
-        if self._verified_profile is None or self._verified_reference is None:
+        if (
+            self._verified_profile is None
+            or self._verified_reference is None
+            or self._reference_area is None
+        ):
             return
-        committed = self._store.commit(
-            expected_revision=self._revision,
-            assets={
-                "profile_path": self._verified_profile.data,
-                "capture_path": None,
-                "settings_path": None,
-                "work_area_path": None,
-                "rings_path": None,
-                "report_path": None,
-            },
-            review_sha256=None,
-            reference_document=self._verified_reference,
+        committed = app.save_workspace_calibration(
+            self._store,
+            self._revision,
+            self._verified_profile,
+            self._verified_reference,
+            self._reference_area,
         )
         if isinstance(committed, app.Failure):
             self._status.setText(
@@ -1579,13 +1666,7 @@ class MainWindow(QMainWindow):
                     ).copy()
                     image_is_undistorted = True
                     plane = profile_values["plane"]
-                    verification = profile_values["verification"]
-                    if (
-                        plane is not None
-                        and plane["status"] == "passed"
-                        and verification is not None
-                        and verification["status"] == "passed"
-                    ):
+                    if plane is not None and plane["status"] == "passed":
                         binding = (
                             app.imaging_signature(profile),
                             plane["pose_id"],

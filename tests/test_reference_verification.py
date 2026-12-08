@@ -64,10 +64,96 @@ def _frame(image):
     )
 
 
-def _verify(frame, profile, reference=REFERENCE):
+def _verify(frame, profile, reference=REFERENCE, *, work_area=None):
     return app.verify_reference(
-        frame, profile, reference, session_id=SESSION, verified_at=VERIFIED_AT
+        frame,
+        profile,
+        reference,
+        session_id=SESSION,
+        verified_at=VERIFIED_AT,
+        work_area=work_area,
     )
+
+
+def test_reference_work_area_excludes_panel_frame_and_preserves_clipping(
+    profile, tmp_path
+):
+    pixels = _image(angle=0)
+    pixels[:, :15] = 15
+    pixels[-15:, :] = 15
+    frame = _frame(pixels)
+    full_frame = _verify(frame, profile)
+    assert full_frame.status == "failed"
+    assert "safety band" in full_frame.diagnostics[0].message
+
+    def selection(left):
+        return app.WorkArea.create(
+            enabled=True,
+            image_size=frame.image_size,
+            selection_mode="rectangle",
+            vertices_px=((left, 22.0), (294, 22.0), (294, 253), (left, 253)),
+            boundary_margin_px=10,
+            imaging_signature=app.imaging_signature(profile),
+            pose_id=profile.as_dict()["plane"]["pose_id"],
+        )
+
+    area = selection(24.0)
+    passing = _verify(frame, profile, work_area=area)
+    assert passing.status == "success" and passing.profile is not None, (
+        passing.diagnostics
+    )
+    evidence = passing.profile.as_dict()["verification"]
+    assert evidence["work_area_sha256"] == area.to_document().digest
+    clipped = _verify(frame, profile, work_area=selection(95.0))
+    assert clipped.status == "failed"
+    stale = _verify(frame, profile, work_area=replace(area, pose_id="old-pose"))
+    assert stale.diagnostics[0].code == "STALE_WORK_AREA"
+
+    store = app.ProjectStore.create(tmp_path, created_at=VERIFIED_AT)
+    reference = app.encode_contract(
+        app.Slot.REFERENCE,
+        {
+            "schema": 1,
+            "reference_id": REFERENCE.reference_id,
+            "feature_id": REFERENCE.feature_id,
+            "kind": REFERENCE.kind,
+            "length_mm": REFERENCE.length_mm,
+            "short_side_mm": REFERENCE.short_side_mm,
+            "measurement_id": REFERENCE.measurement_id,
+        },
+    )
+    assert isinstance(reference, app.Ok)
+    saved = app.save_workspace_calibration(
+        store, 0, passing.profile, reference.value, area
+    )
+    assert isinstance(saved, app.Ok)
+    area_path = saved.value.asset_path("work_area_path")
+    settings_path = saved.value.asset_path("settings_path")
+    assert area_path is not None and settings_path is not None
+    assert area_path.read_bytes() == area.to_document().data
+    assert (
+        app.load_project_settings(settings_path, store.root).work_area_path == area_path
+    )
+
+    now = VERIFIED_AT + timedelta(seconds=1)
+    capture = app.attest_file_capture(
+        frame,
+        passing.profile,
+        session_id=SESSION,
+        captured_at=now,
+        confirmed=True,
+        now=now,
+    )
+    assert isinstance(capture, app.Ok)
+    detected = app.detect(
+        frame,
+        passing.profile,
+        app.DetectionSettings("auto", "dark_on_light"),
+        capture=capture.value,
+        work_area=area,
+    )
+    assert detected.rings is not None, detected.diagnostics
+    assert detected.rings.to_document().as_dict()["inputs"]["verification"] == evidence
 
 
 @pytest.mark.parametrize("angle", [0.0, 0.37, 1.6])

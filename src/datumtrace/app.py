@@ -252,6 +252,7 @@ __all__ = [
     "resolve_work_area",
     "run_intrinsics_attempt",
     "save_live_capture",
+    "save_workspace_calibration",
     "strict_json",
     "undistorted_preview",
     "verify_reference",
@@ -1072,12 +1073,19 @@ def verify_workspace_session(
         issuance.check_camera_configuration(
             frame, profile, camera, fixed_controls_confirmed=fixed_controls_confirmed
         )
+        area_path = snapshot.asset_path("work_area_path")
+        area = (
+            None
+            if area_path is None
+            else WorkArea.from_document(read_document(Slot.WORK_AREA, area_path))
+        )
         fit = verify_reference(
             frame,
             profile,
             Reference(**values),
             session_id=session_id,
             verified_at=datetime.now(UTC),
+            work_area=area,
         )
         return fit, reference_doc
 
@@ -1434,6 +1442,7 @@ def verify_reference(
     session_id: str,
     verified_at: datetime,
     cancel: CancelCheck | None = None,
+    work_area: WorkArea | None = None,
 ) -> CalibrationResult:
     """Verify an independent reference at the current calibrated pose."""
     outcome = contract_result(
@@ -1444,8 +1453,50 @@ def verify_reference(
             session_id=session_id,
             verified_at=verified_at,
             cancel=cancel,
+            work_area=work_area,
         )
     )
     if isinstance(outcome, Failure):
         return CalibrationResult("failed", None, outcome.diagnostics)
     return outcome.value
+
+
+def save_workspace_calibration(
+    store: ProjectStore,
+    revision: int,
+    profile: WireDocument,
+    reference: WireDocument,
+    work_area: WorkArea,
+) -> Result[ProjectSnapshot]:
+    """Commit a verified calibration and its matching Work Area together."""
+    area = work_area.to_document()
+    verification = profile.as_dict()["verification"]
+    if (
+        verification is None
+        or verification["status"] != "passed"
+        or verification.get("work_area_sha256") != area.digest
+        or verification["reference_sha256"] != reference.digest
+    ):
+        return Failure((diagnostic("ARTIFACT_MISMATCH", "project"),))
+    settings = encode_contract(
+        Slot.SETTINGS,
+        {
+            "schema": 1,
+            **asdict(resolve_cli_settings()),
+            "work_area_path": f"generations/{revision + 1:08d}/work_area.bin",
+        },
+    )
+    if isinstance(settings, Failure):
+        return settings
+    return store.commit(
+        expected_revision=revision,
+        assets={
+            "profile_path": profile.data,
+            "capture_path": None,
+            "settings_path": settings.value.data,
+            "work_area_path": area.data,
+            "rings_path": None,
+            "report_path": None,
+        },
+        reference_document=reference.data,
+    )

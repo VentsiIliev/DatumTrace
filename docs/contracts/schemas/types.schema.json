@@ -826,6 +826,12 @@
           "maxLength": 64,
           "pattern": "^[0-9a-f]{64}$"
         },
+        "work_area_sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
         "reference_id": {
           "type": "string",
           "minLength": 1

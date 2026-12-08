@@ -356,6 +356,7 @@ class Verification:
     measured_mm: float | None
     verified_at: datetime
     status: Literal["passed", "failed", "stale"]
+    work_area_sha256: Digest | None = None
 
 @dataclass(frozen=True, slots=True)
 class CalibrationProfile:
@@ -806,7 +807,15 @@ def verify_reference(
     session_id: str,
     verified_at: datetime,
     cancel: CancelCheck | None = None,
+    work_area: WorkArea | None = None,
 ) -> CalibrationResult: ...
+def save_workspace_calibration(
+    store: ProjectStore,
+    revision: int,
+    profile: WireDocument,
+    reference: WireDocument,
+    work_area: WorkArea,
+) -> Result[ProjectSnapshot]: ...
 def analyze_pixels(
     frame: Frame,
     camera_matrix: Matrix3,

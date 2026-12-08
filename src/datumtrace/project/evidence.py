@@ -56,6 +56,7 @@ class Verification:
     measured_mm: float | None
     verified_at: datetime
     status: Literal["passed", "failed", "stale"]
+    work_area_sha256: Digest | None = None
 
     @classmethod
     def _from_values(cls, values: JsonObject) -> "Verification":

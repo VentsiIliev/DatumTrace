@@ -73,6 +73,10 @@ the missing parts of the image on the Board Views page. **View fit log…** on
 Board views and Intrinsics review opens the latest attempt, including diagnostics,
 available RMS values and the selected inputs. Logs are saved as JSON in the
 session's `calibration-captures/<session>/fit-logs/` directory.
+At **Reference verification**, select **Set Work Area…** and draw around the
+usable backlight, leaving clearance around the reference. Confirm the setup
+in the editor and apply. The verified calibration saves the selection for
+later conversion and session checks.
 The wizard saves the last successful intrinsics in the workspace.
 Choose **Reuse saved intrinsics** on **Board views** to continue with the same
 camera and settings. The wizard still asks for plane mapping and reference

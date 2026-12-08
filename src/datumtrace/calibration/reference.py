@@ -18,16 +18,20 @@ from datumtrace.calibration.intrinsics import (
 from datumtrace.capture.model import Camera, CameraControls, Frame
 from datumtrace.diagnostics import ContractError, diagnostic
 from datumtrace.geometry.homography import Points, project_points
-from datumtrace.project.evidence import calibration_digest
+from datumtrace.geometry.model import WorkArea
+from datumtrace.project.evidence import calibration_digest, imaging_signature
 from datumtrace.project.semantics import validate_relationships
 from datumtrace.project.wire import (
+    Digest,
     JsonObject,
     Slot,
     WireDocument,
     decode_document,
     encode_document,
 )
+from datumtrace.vision.detection import analyze_frame
 from datumtrace.vision.pixels import full_frame_contours, undistort
+from datumtrace.vision.roi import resolve_work_area
 
 _REFERENCE_LIMIT_MM = Decimal("0.30")
 
@@ -136,14 +140,26 @@ def _rectangle_sides(measured: Points) -> tuple[float, float]:
 
 
 def _measure_reference(
-    frame: Frame, intrinsics: JsonObject, plane: JsonObject
+    frame: Frame,
+    intrinsics: JsonObject,
+    plane: JsonObject,
+    work_area: WorkArea | None,
+    signature: Digest,
 ) -> tuple[float, float]:
-    image, valid = undistort(
-        frame,
-        np.asarray(intrinsics["K"], dtype=np.float64),
-        np.asarray(intrinsics["dist"], dtype=np.float64),
-    )
-    paths = full_frame_contours(image, valid, margin=10)
+    matrix = np.asarray(intrinsics["K"], dtype=np.float64)
+    distortion = np.asarray(intrinsics["dist"], dtype=np.float64)
+    if work_area is None:
+        image, valid = undistort(frame, matrix, distortion)
+        paths = full_frame_contours(image, valid, margin=10)
+    else:
+        paths = analyze_frame(
+            frame,
+            matrix,
+            distortion,
+            work_area,
+            imaging_signature=signature,
+            pose_id=plane["pose_id"],
+        ).contours_xy
     if len(paths) != 1 or not np.array_equal(paths[0][0], paths[0][-1]):
         raise ValueError(
             "Expected one closed reference contour without holes or distractors."
@@ -162,6 +178,7 @@ def verify_reference(
     session_id: str,
     verified_at: datetime,
     cancel: CancelCheck | None,
+    work_area: WorkArea | None = None,
 ) -> CalibrationResult:
     _check_cancel(cancel)
     reference_doc = encode_document(Slot.REFERENCE, {"schema": 1, **asdict(reference)})
@@ -209,11 +226,19 @@ def verify_reference(
     )
     _frame_checks((frame,), camera)
     _check_cancel(cancel)
+    signature = imaging_signature(profile)
+    if work_area is not None:
+        work_area = resolve_work_area(
+            image_size=frame.image_size,
+            imaging_signature=signature,
+            pose_id=plane["pose_id"],
+            explicit=work_area,
+        )
 
     measured = None
     reason = None
     try:
-        short, long = _measure_reference(frame, intrinsics, plane)
+        short, long = _measure_reference(frame, intrinsics, plane, work_area, signature)
         if (
             not isfinite(short)
             or abs(Decimal(str(short)) - Decimal(str(reference.short_side_mm)))
@@ -228,11 +253,13 @@ def verify_reference(
             > _REFERENCE_LIMIT_MM
         ):
             reason = "The measured long side differs from the declared reference by more than 0.30 mm."
+    except ContractError as error:
+        reason = error.detail.message
     except (ValueError, cv2.error, np.linalg.LinAlgError) as error:
         reason = str(error)
 
     _check_cancel(cancel)
-    values["verification"] = {
+    evidence: JsonObject = {
         "session_id": session_id,
         "pose_id": plane["pose_id"],
         "calibration_sha256": calibration_digest(profile),
@@ -245,6 +272,9 @@ def verify_reference(
         "verified_at": verified_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
         "status": "failed" if reason is not None else "passed",
     }
+    if work_area is not None:
+        evidence["work_area_sha256"] = work_area.to_document().digest
+    values["verification"] = evidence
     details = (
         ()
         if reason is None
